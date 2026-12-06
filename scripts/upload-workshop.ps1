@@ -17,7 +17,7 @@ if (-not (Test-Path $contentDir)) {
 }
 
 if (-not (Test-Path $previewFile)) {
-    $docImg = Join-Path $root "docs\screenshot-combat.jpg"
+    $docImg = Join-Path $root "docs\cover.jpg"
     if (Test-Path $docImg) {
         Copy-Item $docImg $previewFile -Force
     } else {
@@ -25,21 +25,12 @@ if (-not (Test-Path $previewFile)) {
     }
 }
 
-$description = @"
-SoloCoop —— 《杀戮尖塔2》单人全控多人模式 Mod（适配 v0.114.0）
-
-本项目已开源并同步上传至 GitHub：
-https://github.com/luminous-JT8/STS2-SoloCoop
-
-一个人也能完整体验《杀戮尖塔2》原版多人模式的全部机制！
-• 2~4 人自由编队，支持同职业重复选择（如 4 铁甲战士）。
-• 100% 原版多人血量缩放、多人卡牌/遗物池、篝火照料（Mend）、宝箱分配，零资源镜像复制。
-• 首次进入 SoloCoop 模式自动弹出中文操作指南；可在「设置 → 输入」底部自由修改快捷键（冲突自动交换）。
-• 默认快捷键：Z / X / C / V 切换 P1~P4 视角，Tab / Shift+Tab 轮切，F6 或右上角按钮全房间快速 SL（先古/事件/商店/篝火/战斗通用），F8 队友幽灵手牌（一键接管出牌），F9 四分战术全景板。
-• 非战斗流程防死锁：地图/换幕自动跟投、事件/篝火/宝箱进度条、商店多角色钱包页签、战后奖励按角色顺序结算。
-
-※ 展示截图说明：截图中的角色外观皮肤为 Steam 创意工坊中的「提弗洛斯替换愚者」Mod，本 Mod 仅提供单人多角色多人模式玩法功能，不包含角色皮肤。
-"@
+$descFile = Join-Path $workshopRoot "WORKSHOP_DESCRIPTION.txt"
+if (Test-Path $descFile) {
+    $description = Get-Content $descFile -Raw -Encoding UTF8
+} else {
+    $description = "SoloCoop - Slay the Spire 2 Single-Player 2-4P Co-op Mod (https://github.com/luminous-JT8/STS2-SoloCoop)"
+}
 
 $escapedContent = $contentDir.Replace('\', '\\')
 $escapedPreview = $previewFile.Replace('\', '\\')
