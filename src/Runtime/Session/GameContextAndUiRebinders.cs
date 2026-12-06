@@ -69,6 +69,7 @@ internal sealed class TopBarRebindAdapter : IRebindAdapter
 
     private NTopBar? _topBar;
     private IRunState? _runState;
+    private ulong _lastBoundNetId;
 
     public string Key => "TopBar";
 
@@ -76,12 +77,14 @@ internal sealed class TopBarRebindAdapter : IRebindAdapter
     {
         _topBar = topBar;
         _runState = runState;
+        _lastBoundNetId = 0UL;
     }
 
     public void Clear()
     {
         _topBar = null;
         _runState = null;
+        _lastBoundNetId = 0UL;
     }
 
     public bool TryRebind(ulong targetNetId)
@@ -102,29 +105,28 @@ internal sealed class TopBarRebindAdapter : IRebindAdapter
             PlayerRef(_topBar) = player;
         }
 
+        if (_lastBoundNetId == targetNetId)
+        {
+            return true;
+        }
+
+        _lastBoundNetId = targetNetId;
         NTopBar topBar = _topBar;
         IRunState runState = _runState;
-        Callable.From(() =>
+
+        topBar.Deck.Initialize(player);
+        topBar.Gold.Initialize(player);
+        topBar.Hp.Initialize(player);
+        topBar.Portrait.Initialize(player);
+
+        ResetPotionContainer(topBar.PotionContainer);
+        topBar.PotionContainer.Initialize(runState);
+
+        if (runState is RunState concreteRun && NRun.Instance?.GlobalUi?.RelicInventory is NRelicInventory relicInv && GodotObject.IsInstanceValid(relicInv))
         {
-            if (!GodotObject.IsInstanceValid(topBar))
-            {
-                return;
-            }
-
-            topBar.Deck.Initialize(player);
-            topBar.Gold.Initialize(player);
-            topBar.Hp.Initialize(player);
-            topBar.Portrait.Initialize(player);
-
-            ResetPotionContainer(topBar.PotionContainer);
-            topBar.PotionContainer.Initialize(runState);
-
-            if (runState is RunState concreteRun && NRun.Instance?.GlobalUi?.RelicInventory is NRelicInventory relicInv && GodotObject.IsInstanceValid(relicInv))
-            {
-                ResetRelicInventory(relicInv);
-                relicInv.Initialize(concreteRun);
-            }
-        }).CallDeferred();
+            ResetRelicInventory(relicInv);
+            relicInv.Initialize(concreteRun);
+        }
 
         return true;
     }
@@ -290,39 +292,30 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
         }
 
         NCombatUi ui = _combatUi;
-        Callable.From(() =>
+        PilesRef?.Invoke(ui)?.Initialize(player);
+        NStarCounter? starCounter = StarRef?.Invoke(ui);
+        starCounter?.Initialize(player);
+        RebindEndTurnButton(ui.EndTurnButton, state, player);
+
+        if (EnergyRef != null && ui.EnergyCounterContainer != null)
         {
-            if (!GodotObject.IsInstanceValid(ui))
+            NEnergyCounter? oldEnergy = EnergyRef(ui);
+            if (starCounter != null && oldEnergy != null && GodotObject.IsInstanceValid(oldEnergy))
             {
-                return;
+                starCounter.Reparent(ui.EnergyCounterContainer);
+                oldEnergy.QueueFree();
             }
 
-            PilesRef?.Invoke(ui)?.Initialize(player);
-            NStarCounter? starCounter = StarRef?.Invoke(ui);
-            starCounter?.Initialize(player);
-            RebindEndTurnButton(ui.EndTurnButton, state, player);
-
-            if (EnergyRef != null && ui.EnergyCounterContainer != null)
+            NEnergyCounter? nextEnergy = NEnergyCounter.Create(player);
+            if (nextEnergy != null)
             {
-                NEnergyCounter? oldEnergy = EnergyRef(ui);
-                if (starCounter != null && oldEnergy != null && GodotObject.IsInstanceValid(oldEnergy))
-                {
-                    starCounter.Reparent(ui.EnergyCounterContainer);
-                    oldEnergy.QueueFree();
-                }
-
-                NEnergyCounter? nextEnergy = NEnergyCounter.Create(player);
-                if (nextEnergy != null)
-                {
-                    EnergyRef(ui) = nextEnergy;
-                    ui.EnergyCounterContainer.AddChild(nextEnergy);
-                    starCounter?.Reparent(nextEnergy);
-                }
+                EnergyRef(ui) = nextEnergy;
+                ui.EnergyCounterContainer.AddChild(nextEnergy);
+                starCounter?.Reparent(nextEnergy);
             }
+        }
 
-            RebuildHandForPlayer(ui.Hand, player);
-        }).CallDeferred();
-
+        RebuildHandForPlayer(ui.Hand, player);
         return true;
     }
 

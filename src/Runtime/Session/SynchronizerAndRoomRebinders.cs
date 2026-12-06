@@ -310,6 +310,12 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
     private static readonly AccessTools.FieldRef<NMerchantInventory, NMerchantDialogue>? DialogueRef =
         ReflectionCache.GetFieldRef<NMerchantInventory, NMerchantDialogue>("_merchantDialogue");
 
+    private static readonly AccessTools.FieldRef<NMerchantCardRemoval, bool>? RemovalUnavailableRef =
+        ReflectionCache.GetFieldRef<NMerchantCardRemoval, bool>("_isUnavailable");
+
+    private static readonly AccessTools.FieldRef<NMerchantSlot, Control>? SlotHitboxRef =
+        ReflectionCache.GetFieldRef<NMerchantSlot, Control>("_hitbox");
+
     private static readonly MethodInfo? InventorySetter =
         AccessTools.PropertySetter(typeof(NMerchantInventory), "Inventory");
 
@@ -324,6 +330,33 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
 
     private static readonly MethodInfo? UpdateBlitzSelectionTextMethod =
         ReflectionCache.GetMethod(typeof(NMerchantInventory), "UpdateBlitzSelectionText", Type.EmptyTypes);
+
+    private static readonly MethodInfo? SlotOnPurchaseFailedMethod =
+        ReflectionCache.GetMethod(typeof(NMerchantSlot), "OnPurchaseFailed", new[] { typeof(PurchaseStatus) });
+
+    private static readonly MethodInfo? CardUpdateVisualMethod =
+        ReflectionCache.GetMethod(typeof(NMerchantCard), "UpdateVisual", Type.EmptyTypes);
+
+    private static readonly MethodInfo? CardOnSuccessMethod =
+        ReflectionCache.GetMethod(typeof(NMerchantCard), "OnSuccessfulPurchase", new[] { typeof(PurchaseStatus), typeof(MerchantEntry) });
+
+    private static readonly MethodInfo? RelicUpdateVisualMethod =
+        ReflectionCache.GetMethod(typeof(NMerchantRelic), "UpdateVisual", Type.EmptyTypes);
+
+    private static readonly MethodInfo? RelicOnSuccessMethod =
+        ReflectionCache.GetMethod(typeof(NMerchantRelic), "OnSuccessfulPurchase", new[] { typeof(PurchaseStatus), typeof(MerchantEntry) });
+
+    private static readonly MethodInfo? PotionUpdateVisualMethod =
+        ReflectionCache.GetMethod(typeof(NMerchantPotion), "UpdateVisual", Type.EmptyTypes);
+
+    private static readonly MethodInfo? PotionOnSuccessMethod =
+        ReflectionCache.GetMethod(typeof(NMerchantPotion), "OnSuccessfulPurchase", new[] { typeof(PurchaseStatus), typeof(MerchantEntry) });
+
+    private static readonly MethodInfo? RemovalUpdateVisualMethod =
+        ReflectionCache.GetMethod(typeof(NMerchantCardRemoval), "UpdateVisual", Type.EmptyTypes);
+
+    private static readonly MethodInfo? RemovalOnSuccessMethod =
+        ReflectionCache.GetMethod(typeof(NMerchantCardRemoval), "OnSuccessfulPurchase", new[] { typeof(PurchaseStatus), typeof(MerchantEntry) });
 
     private NMerchantInventory? _merchantInventory;
 
@@ -359,112 +392,209 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
             return false;
         }
 
-        if (ReferenceEquals(_merchantInventory.Inventory, nextInventory))
+        NMerchantInventory ui = _merchantInventory;
+        if (ReferenceEquals(ui.Inventory, nextInventory))
         {
             return true;
         }
 
-        NMerchantInventory ui = _merchantInventory;
-        Callable.From(() =>
+        try
         {
-            if (!GodotObject.IsInstanceValid(ui))
+            MerchantInventory? prev = ui.Inventory;
+            NMerchantDialogue? dialogue = DialogueRef != null ? DialogueRef(ui) : null;
+            Action<PurchaseStatus, MerchantEntry>? purchaseCompletedDelegate = OnPurchaseCompletedMethod != null
+                ? (Action<PurchaseStatus, MerchantEntry>)Delegate.CreateDelegate(typeof(Action<PurchaseStatus, MerchantEntry>), ui, OnPurchaseCompletedMethod)
+                : null;
+
+            if (prev != null)
             {
-                return;
+                foreach (MerchantEntry entry in prev.AllEntries)
+                {
+                    if (purchaseCompletedDelegate != null)
+                    {
+                        entry.PurchaseCompleted -= purchaseCompletedDelegate;
+                    }
+
+                    if (dialogue != null)
+                    {
+                        entry.PurchaseFailed -= dialogue.ShowForPurchaseAttempt;
+                    }
+                }
             }
 
-            try
+            InventorySetter.Invoke(ui, new object[] { nextInventory });
+
+            Control? charCards = CharCardContainerRef?.Invoke(ui);
+            if (charCards != null)
             {
-                MerchantInventory? prev = ui.Inventory;
-                NMerchantDialogue? dialogue = DialogueRef != null ? DialogueRef(ui) : null;
-                Action<PurchaseStatus, MerchantEntry>? purchaseCompletedDelegate = OnPurchaseCompletedMethod != null
-                    ? (Action<PurchaseStatus, MerchantEntry>)Delegate.CreateDelegate(typeof(Action<PurchaseStatus, MerchantEntry>), ui, OnPurchaseCompletedMethod)
-                    : null;
-
-                if (prev != null)
+                int count = Math.Min(nextInventory.CharacterCardEntries.Count, charCards.GetChildCount());
+                for (int i = 0; i < count; i++)
                 {
-                    foreach (MerchantEntry entry in prev.AllEntries)
-                    {
-                        if (purchaseCompletedDelegate != null)
-                        {
-                            entry.PurchaseCompleted -= purchaseCompletedDelegate;
-                        }
-
-                        if (dialogue != null)
-                        {
-                            entry.PurchaseFailed -= dialogue.ShowForPurchaseAttempt;
-                        }
-                    }
+                    RebindCardSlot(charCards.GetChild<NMerchantCard>(i), nextInventory.CharacterCardEntries[i]);
                 }
-
-                InventorySetter.Invoke(ui, new object[] { nextInventory });
-
-                Control? charCards = CharCardContainerRef?.Invoke(ui);
-                if (charCards != null)
-                {
-                    int count = Math.Min(nextInventory.CharacterCardEntries.Count, charCards.GetChildCount());
-                    for (int i = 0; i < count; i++)
-                    {
-                        charCards.GetChild<NMerchantCard>(i).FillSlot(nextInventory.CharacterCardEntries[i]);
-                    }
-                }
-
-                Control? colorlessCards = ColorlessCardContainerRef?.Invoke(ui);
-                if (colorlessCards != null)
-                {
-                    int count = Math.Min(nextInventory.ColorlessCardEntries.Count, colorlessCards.GetChildCount());
-                    for (int i = 0; i < count; i++)
-                    {
-                        colorlessCards.GetChild<NMerchantCard>(i).FillSlot(nextInventory.ColorlessCardEntries[i]);
-                    }
-                }
-
-                Control? relics = RelicContainerRef?.Invoke(ui);
-                if (relics != null)
-                {
-                    int count = Math.Min(nextInventory.RelicEntries.Count, relics.GetChildCount());
-                    for (int i = 0; i < count; i++)
-                    {
-                        relics.GetChild<NMerchantRelic>(i).FillSlot(nextInventory.RelicEntries[i]);
-                    }
-                }
-
-                Control? potions = PotionContainerRef?.Invoke(ui);
-                if (potions != null)
-                {
-                    int count = Math.Min(nextInventory.PotionEntries.Count, potions.GetChildCount());
-                    for (int i = 0; i < count; i++)
-                    {
-                        potions.GetChild<NMerchantPotion>(i).FillSlot(nextInventory.PotionEntries[i]);
-                    }
-                }
-
-                NMerchantCardRemoval? removal = CardRemovalRef?.Invoke(ui);
-                if (removal != null && nextInventory.CardRemovalEntry != null)
-                {
-                    removal.FillSlot(nextInventory.CardRemovalEntry);
-                }
-
-                Control? blitz = BlitzContainerRef?.Invoke(ui);
-                if (blitz != null)
-                {
-                    int count = Math.Min(nextInventory.BlitzEntries.Count, blitz.GetChildCount());
-                    for (int i = 0; i < count; i++)
-                    {
-                        blitz.GetChild<NBlitzMerchantSlot>(i).FillSlot(nextInventory.BlitzEntries[i]);
-                    }
-                }
-
-                UpdateBlitzSelectionTextMethod?.Invoke(ui, null);
-                SubscribeToEntriesMethod?.Invoke(ui, null);
-                UpdateNavigationMethod?.Invoke(ui, null);
-                SoloLog.Trace($"MerchantInventory rebound to slot owner={targetNetId}.");
             }
-            catch (Exception ex)
+
+            Control? colorlessCards = ColorlessCardContainerRef?.Invoke(ui);
+            if (colorlessCards != null)
             {
-                SoloLog.Warn($"MerchantInventoryRebindAdapter failed for {targetNetId}: {ex.Message}");
+                int count = Math.Min(nextInventory.ColorlessCardEntries.Count, colorlessCards.GetChildCount());
+                for (int i = 0; i < count; i++)
+                {
+                    RebindCardSlot(colorlessCards.GetChild<NMerchantCard>(i), nextInventory.ColorlessCardEntries[i]);
+                }
             }
-        }).CallDeferred();
+
+            Control? relics = RelicContainerRef?.Invoke(ui);
+            if (relics != null)
+            {
+                int count = Math.Min(nextInventory.RelicEntries.Count, relics.GetChildCount());
+                for (int i = 0; i < count; i++)
+                {
+                    RebindRelicSlot(relics.GetChild<NMerchantRelic>(i), nextInventory.RelicEntries[i]);
+                }
+            }
+
+            Control? potions = PotionContainerRef?.Invoke(ui);
+            if (potions != null)
+            {
+                int count = Math.Min(nextInventory.PotionEntries.Count, potions.GetChildCount());
+                for (int i = 0; i < count; i++)
+                {
+                    RebindPotionSlot(potions.GetChild<NMerchantPotion>(i), nextInventory.PotionEntries[i]);
+                }
+            }
+
+            NMerchantCardRemoval? removal = CardRemovalRef?.Invoke(ui);
+            if (removal != null && nextInventory.CardRemovalEntry != null)
+            {
+                RebindRemovalSlot(removal, nextInventory.CardRemovalEntry);
+            }
+
+            Control? blitz = BlitzContainerRef?.Invoke(ui);
+            if (blitz != null)
+            {
+                int count = Math.Min(nextInventory.BlitzEntries.Count, blitz.GetChildCount());
+                for (int i = 0; i < count; i++)
+                {
+                    NBlitzMerchantSlot slot = blitz.GetChild<NBlitzMerchantSlot>(i);
+                    BlitzMerchantEntry nextEntry = nextInventory.BlitzEntries[i];
+                    RestoreSlotInteractivity(slot, nextEntry.IsStocked);
+                    slot.FillSlot(nextEntry);
+                }
+            }
+
+            UpdateBlitzSelectionTextMethod?.Invoke(ui, null);
+            SubscribeToEntriesMethod?.Invoke(ui, null);
+            UpdateNavigationMethod?.Invoke(ui, null);
+            SoloLog.Trace($"MerchantInventory rebound to slot owner={targetNetId}.");
+        }
+        catch (Exception ex)
+        {
+            SoloLog.Warn($"MerchantInventoryRebindAdapter failed for {targetNetId}: {ex.Message}");
+        }
 
         return true;
+    }
+
+    private static void DetachEntryEvents(
+        NMerchantSlot slot,
+        MerchantEntry? oldEntry,
+        MethodInfo? updateVisualMethod,
+        MethodInfo? onSuccessMethod)
+    {
+        if (oldEntry == null)
+        {
+            return;
+        }
+
+        if (updateVisualMethod != null)
+        {
+            Action updateDel = (Action)Delegate.CreateDelegate(typeof(Action), slot, updateVisualMethod);
+            oldEntry.EntryUpdated -= updateDel;
+        }
+
+        if (SlotOnPurchaseFailedMethod != null)
+        {
+            Action<PurchaseStatus> failDel = (Action<PurchaseStatus>)Delegate.CreateDelegate(typeof(Action<PurchaseStatus>), slot, SlotOnPurchaseFailedMethod);
+            oldEntry.PurchaseFailed -= failDel;
+        }
+
+        if (onSuccessMethod != null)
+        {
+            Action<PurchaseStatus, MerchantEntry> okDel = (Action<PurchaseStatus, MerchantEntry>)Delegate.CreateDelegate(typeof(Action<PurchaseStatus, MerchantEntry>), slot, onSuccessMethod);
+            oldEntry.PurchaseCompleted -= okDel;
+        }
+    }
+
+    private static void RestoreSlotInteractivity(NMerchantSlot slot, bool isStocked)
+    {
+        slot.Visible = isStocked;
+        slot.MouseFilter = isStocked ? Control.MouseFilterEnum.Stop : Control.MouseFilterEnum.Ignore;
+        slot.FocusMode = isStocked ? Control.FocusModeEnum.All : Control.FocusModeEnum.None;
+    }
+
+    private static void RebindCardSlot(NMerchantCard slot, MerchantCardEntry nextEntry)
+    {
+        if (ReferenceEquals(slot.Entry, nextEntry))
+        {
+            return;
+        }
+
+        DetachEntryEvents(slot, slot.Entry, CardUpdateVisualMethod, CardOnSuccessMethod);
+        RestoreSlotInteractivity(slot, nextEntry.CreationResult != null);
+        slot.FillSlot(nextEntry);
+    }
+
+    private static void RebindRelicSlot(NMerchantRelic slot, MerchantRelicEntry nextEntry)
+    {
+        if (ReferenceEquals(slot.Entry, nextEntry))
+        {
+            return;
+        }
+
+        DetachEntryEvents(slot, slot.Entry, RelicUpdateVisualMethod, RelicOnSuccessMethod);
+        RestoreSlotInteractivity(slot, nextEntry.Model != null);
+        slot.FillSlot(nextEntry);
+    }
+
+    private static void RebindPotionSlot(NMerchantPotion slot, MerchantPotionEntry nextEntry)
+    {
+        if (ReferenceEquals(slot.Entry, nextEntry))
+        {
+            return;
+        }
+
+        DetachEntryEvents(slot, slot.Entry, PotionUpdateVisualMethod, PotionOnSuccessMethod);
+        RestoreSlotInteractivity(slot, nextEntry.Model != null);
+        slot.FillSlot(nextEntry);
+    }
+
+    private static void RebindRemovalSlot(NMerchantCardRemoval slot, MerchantCardRemovalEntry nextEntry)
+    {
+        if (ReferenceEquals(slot.Entry, nextEntry))
+        {
+            return;
+        }
+
+        DetachEntryEvents(slot, slot.Entry, RemovalUpdateVisualMethod, RemovalOnSuccessMethod);
+        if (!nextEntry.Used)
+        {
+            if (RemovalUnavailableRef != null)
+            {
+                RemovalUnavailableRef(slot) = false;
+            }
+
+            Control? hitbox = SlotHitboxRef?.Invoke(slot);
+            if (hitbox != null && GodotObject.IsInstanceValid(hitbox))
+            {
+                hitbox.MouseFilter = Control.MouseFilterEnum.Stop;
+            }
+
+            slot.Visible = true;
+            slot.MouseFilter = Control.MouseFilterEnum.Stop;
+            slot.FocusMode = Control.FocusModeEnum.All;
+        }
+
+        slot.FillSlot(nextEntry);
     }
 }

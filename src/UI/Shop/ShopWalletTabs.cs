@@ -12,6 +12,7 @@ namespace SoloCoop.UI.Shop;
 internal sealed class ShopWalletTabs : CanvasLayer
 {
     private const string NodeTag = "SoloCoopShopWalletTabs";
+    private readonly Button[] _tabs = new Button[SlotTheme.MaxSlots];
     private HBoxContainer? _row;
 
     public static void Attach(Node host)
@@ -72,6 +73,19 @@ internal sealed class ShopWalletTabs : CanvasLayer
         _row = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         _row.AddThemeConstantOverride("separation", 8);
         panel.AddChild(_row);
+
+        for (int i = 0; i < SlotTheme.MaxSlots; i++)
+        {
+            int captured = i + 1;
+            Button tab = new()
+            {
+                CustomMinimumSize = new Vector2(126, 34),
+                Visible = false,
+            };
+            tab.Pressed += () => ControlAuthority.RequestSwitch(captured, SwitchReason.ShopTab);
+            _tabs[i] = tab;
+            _row.AddChild(tab);
+        }
     }
 
     private void OnControlChanged(SlotInfo? prev, SlotInfo next, SwitchReason reason)
@@ -92,35 +106,38 @@ internal sealed class ShopWalletTabs : CanvasLayer
             return;
         }
 
-        foreach (Node child in _row.GetChildren())
-        {
-            child.QueueFree();
-        }
-
         RunState? runState = RunManager.Instance?.DebugOnlyGetState();
         int current = ControlAuthority.CurrentSlot?.Index ?? 1;
 
-        for (int s = 1; s <= SoloSession.PlayerCount; s++)
+        for (int i = 0; i < SlotTheme.MaxSlots; i++)
         {
+            Button tab = _tabs[i];
+            if (tab == null || !GodotObject.IsInstanceValid(tab))
+            {
+                continue;
+            }
+
+            int s = i + 1;
+            if (s > SoloSession.PlayerCount)
+            {
+                tab.Visible = false;
+                continue;
+            }
+
             SlotInfo? slot = SoloSession.Slots.BySlot(s);
             if (slot == null)
             {
+                tab.Visible = false;
                 continue;
             }
 
             Player? p = runState?.GetPlayer(slot.NetId);
             int gold = p?.Gold ?? 0;
             bool isCurrent = s == current;
-            int captured = s;
 
-            Button tab = new()
-            {
-                Text = isCurrent ? $"▶ [{slot.Badge}] {gold}G" : $"[{slot.Badge}] {gold}G",
-                CustomMinimumSize = new Vector2(126, 34),
-                Modulate = isCurrent ? SlotTheme.FocusGold.ToGodotColor() : slot.Color.ToGodotColor(),
-            };
-            tab.Pressed += () => ControlAuthority.RequestSwitch(captured, SwitchReason.ShopTab);
-            _row.AddChild(tab);
+            tab.Visible = true;
+            tab.Text = isCurrent ? $"▶ [{slot.Badge}] {gold}G" : $"[{slot.Badge}] {gold}G";
+            tab.Modulate = isCurrent ? SlotTheme.FocusGold.ToGodotColor() : slot.Color.ToGodotColor();
         }
     }
 }
