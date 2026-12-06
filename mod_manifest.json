@@ -1,0 +1,12 @@
+{
+  "id": "SoloCoop",
+  "name": "SoloCoop",
+  "author": "SoloCoop Team",
+  "description": "单人全控多人模式 Mod：2~4 人小队、支持重复职业、100% 原版多人规则与同屏多视角 UI。",
+  "version": "1.0.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [],
+  "affects_gameplay": true,
+  "min_game_version": "0.114.0"
+}

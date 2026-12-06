@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <AssemblyName>SoloCoop</AssemblyName>
+    <RootNamespace>SoloCoop</RootNamespace>
+    <Version>1.0.0</Version>
+    <Authors>SoloCoop Team</Authors>
+    <Description>Single-player full-control multiplayer mode mod for Slay the Spire 2.</Description>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="tests\**\*.cs" />
+    <None Remove="tests\**\*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="sts2">
+      <HintPath>$(GameDataDir)\sts2.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GodotSharp">
+      <HintPath>$(GameDataDir)\GodotSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameDataDir)\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="mod_manifest.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SoloCoop.Tests" />
+  </ItemGroup>
+
+  <Target Name="DeployMod" AfterTargets="Build" Condition="'$(DeployToGame)' == 'true' and Exists('$(GameDir)')">
+    <PropertyGroup>
+      <_ModDeployDir>$(GameModsDir)\SoloCoop</_ModDeployDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(_ModDeployDir)" />
+    <Copy SourceFiles="$(TargetPath);$(ProjectDir)mod_manifest.json" DestinationFolder="$(_ModDeployDir)" SkipUnchangedFiles="true" />
+    <Message Importance="high" Text="[SoloCoop] Deployed to $(_ModDeployDir)" />
+  </Target>
+</Project>
