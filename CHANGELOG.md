@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.1 (2026-12-07) — 社区反馈修复（药水跨角色选牌 & 篝火 Mend）
+
+### Bug 修复
+- **修复给队友使用选牌类药水（攻击药水、无色药水、技能药水、能力药水等）时选牌界面无法加载导致药水白费的问题**（`SEL-03A/B/C`）：在 `HookPlayerChoiceContext.SignalPlayerChoiceBegun` / `SignalPlayerChoiceEnded` 中将 `_localPlayerId` 对齐至当前本地选牌槽位，并在 `GameActionPlayerChoiceContext.SignalPlayerChoiceEnded` 中为所有本地槽位兜底发送 `RequestResumeActionAfterPlayerChoice`，彻底解决跨角色 `BranchingPlayerChoiceContext` / Hook 选牌未入队与挂起问题。
+- **修复篝火 P1 首个选择照料（Mend）时直接跳到 P2 导致照料失效的问题**（`RST-01B`）：将 `RestSiteSynchronizer.ChooseLocalOption` 补丁改为异步等待 `Task<bool>` 真正完成且该槽位无剩余可选篝火选项后再标记完成并切换角色，等待期间锁定防误切，右键取消选项时保持当前槽位可重新选择。
+
 ## v1.0.0 (2026-12-07) — 首个正式发布版（适配 STS2 v0.114.0）
 
 ### 新增功能
