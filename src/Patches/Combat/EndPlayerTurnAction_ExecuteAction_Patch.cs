@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.GameActions;
 using SoloCoop.Core;
@@ -81,5 +83,47 @@ internal static class ReadyToBeginEnemyTurnAction_ExecuteAction_Patch
                 CombatManager.Instance.SetReadyToBeginEnemyTurn(other, actionDuringEnemyTurn);
             }
         }
+    }
+}
+
+/// <summary>
+/// 在玩家回合开始抽牌（SetupPlayerTurn）之前提前切回第一位存活角色，
+/// 彻底消除“以角色2结束回合后，下一回合先闪现角色2手牌再跳回角色1”的视觉闪烁（CMB-08）。
+/// </summary>
+[HarmonyPatch]
+internal static class Hook_BeforeSideTurnStart_Patch
+{
+    private const string TargetKey = "CMB-08";
+
+    private static MethodBase? TargetMethod() => PatchTargets.Resolve(TargetKey);
+
+    private static void Prefix(CombatSide side, IReadOnlyList<Creature>? participants)
+    {
+        if (!SoloSession.IsActive || side != CombatSide.Player)
+        {
+            return;
+        }
+
+        // 优先从本回合实际行动的参与者中选取槽位号最小的存活本地角色（兼容单人额外回合）
+        int preferredSlot = -1;
+        if (participants != null)
+        {
+            for (int i = 0; i < participants.Count; i++)
+            {
+                Creature? creature = participants[i];
+                if (creature == null || !creature.IsAlive || creature.Player == null)
+                {
+                    continue;
+                }
+
+                SlotInfo? slot = SoloSession.Slots.ByNetId(creature.Player.NetId);
+                if (slot != null && (preferredSlot < 0 || slot.Index < preferredSlot))
+                {
+                    preferredSlot = slot.Index;
+                }
+            }
+        }
+
+        TurnFlowController.OnPlayerTurnStarted(preferredSlot);
     }
 }

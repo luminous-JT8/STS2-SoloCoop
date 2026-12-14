@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using Godot;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
@@ -10,19 +11,22 @@ using SoloCoop.Runtime.Session;
 namespace SoloCoop.Runtime.Flow;
 
 /// <summary>
-/// Implements the 1-click Ghost Card takeover protocol (Design Doc §2.5.3):
-/// Click ghost card -> RequestSwitch(slot, GhostCardClick) -> next frame locate matching CardModel
-/// in the real NPlayerHand -> invoke vanilla StartCardPlay so all legality/targeting checks run natively.
+/// 幽灵手牌一键接管协议：
+/// 点击队友幽灵手牌 -> 切至目标槽位 -> 若该卡牌当前可打出且目标角色未结束回合，
+/// 则在下一帧于真实 NPlayerHand 中定位对应卡牌并拉起原版 StartCardPlay；
+/// 若卡牌暂不可打出或角色已结束回合，则平滑切换至该角色视角方便查看。
 /// </summary>
 internal static class GhostCardTakeover
 {
+    private const int MaxVanillaShortcutSlots = 10;
+
     private static readonly MethodInfo? StartCardPlayMethod =
         ReflectionCache.GetMethod(
             typeof(NPlayerHand),
             "StartCardPlay",
             new[] { typeof(NHandCardHolder), typeof(bool) });
 
-    public static bool RequestTakeover(int targetSlot, CardModel? cardModel, string cardId)
+    public static bool RequestTakeover(int targetSlot, CardModel? cardModel, string cardId, bool autoPlayCard = true)
     {
         if (!SoloSession.IsActive)
         {
@@ -34,6 +38,12 @@ internal static class GhostCardTakeover
         {
             SoloLog.Info($"GhostCardTakeover skipped (slot={targetSlot}, card={cardId}, switchResult={result}).");
             return false;
+        }
+
+        // 若目标牌当前不可打出或目标角色已结束回合，仅切换视角而不强行拉起出牌态
+        if (!autoPlayCard || TurnFlowController.HasEndedTurn(targetSlot))
+        {
+            return true;
         }
 
         Callable.From(() => TrySelectCardInHand(cardModel, cardId)).CallDeferred();
@@ -48,6 +58,11 @@ internal static class GhostCardTakeover
             return;
         }
 
+        if (CombatManager.Instance.PlayerActionsDisabled)
+        {
+            return;
+        }
+
         if (StartCardPlayMethod == null)
         {
             SoloLog.Warn("GhostCardTakeover: NPlayerHand.StartCardPlay method handle unavailable.");
@@ -55,9 +70,22 @@ internal static class GhostCardTakeover
         }
 
         NHandCardHolder? match = FindMatchingHolder(hand, cardModel, cardId);
-        if (match == null)
+        if (match == null || match.CardModel == null)
         {
             SoloLog.Trace($"GhostCardTakeover: holder not found in hand for card={cardId}.");
+            return;
+        }
+
+        // 仅当卡牌真正可打出且手牌槽位索引不超出原版快捷键数组上限时拉起出牌
+        if (!match.CardModel.CanPlay())
+        {
+            return;
+        }
+
+        int holderIndex = match.GetIndex();
+        if (holderIndex < 0 || holderIndex >= MaxVanillaShortcutSlots)
+        {
+            SoloLog.Trace($"GhostCardTakeover: holder index {holderIndex} out of shortcut range, keeping switched view.");
             return;
         }
 

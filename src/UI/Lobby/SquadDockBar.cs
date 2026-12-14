@@ -1,4 +1,6 @@
+using System;
 using Godot;
+using MegaCrit.Sts2.Core.Models;
 using SoloCoop.Runtime.Lobby;
 using SoloCoop.Runtime.Session;
 
@@ -13,6 +15,8 @@ internal sealed class SquadDockBar : CanvasLayer
     private const string NodeTag = "SoloCoopSquadDock";
     private HBoxContainer? _slotRow;
     private readonly Button[] _sizeButtons = new Button[3];
+    private readonly Button[] _slotButtons = new Button[SlotTheme.MaxSlots];
+    private readonly StyleBoxFlat[] _slotStyles = new StyleBoxFlat[SlotTheme.MaxSlots];
 
     public static void Attach(Node host)
     {
@@ -90,6 +94,29 @@ internal sealed class SquadDockBar : CanvasLayer
         _slotRow.AddThemeConstantOverride("separation", 8);
         root.AddChild(_slotRow);
 
+        for (int i = 0; i < SlotTheme.MaxSlots; i++)
+        {
+            int capturedSlot = i + 1;
+            StyleBoxFlat style = new()
+            {
+                CornerRadiusBottomLeft = 6,
+                CornerRadiusBottomRight = 6,
+                CornerRadiusTopLeft = 6,
+                CornerRadiusTopRight = 6,
+            };
+            Button card = new()
+            {
+                CustomMinimumSize = new Vector2(138, 42),
+                Visible = false,
+            };
+            card.AddThemeStyleboxOverride("normal", style);
+            card.AddThemeStyleboxOverride("hover", style);
+            card.Pressed += () => SoloLobbyCoordinator.SetEditingSlot(capturedSlot);
+            _slotStyles[i] = style;
+            _slotButtons[i] = card;
+            _slotRow.AddChild(card);
+        }
+
         Button randBtn = new()
         {
             Text = "随机小队",
@@ -114,45 +141,65 @@ internal sealed class SquadDockBar : CanvasLayer
                 : Colors.White;
         }
 
-        foreach (Node child in _slotRow.GetChildren())
+        for (int i = 0; i < SlotTheme.MaxSlots; i++)
         {
-            child.QueueFree();
-        }
-
-        for (int s = 1; s <= SoloSession.PlayerCount; s++)
-        {
-            SlotInfo? slot = SoloSession.Slots.BySlot(s);
-            if (slot == null)
+            Button card = _slotButtons[i];
+            int s = i + 1;
+            if (s > SoloSession.PlayerCount)
             {
+                card.Visible = false;
                 continue;
             }
 
-            int capturedSlot = s;
-            bool isEditing = s == SoloLobbyCoordinator.EditingSlot;
-            string charLabel = string.IsNullOrWhiteSpace(slot.CharacterId) ? "未选" : slot.CharacterId;
+            SlotInfo? slot = SoloSession.Slots.BySlot(s);
+            if (slot == null)
+            {
+                card.Visible = false;
+                continue;
+            }
 
-            Button card = new()
-            {
-                Text = isEditing ? $"▶ [{slot.Badge}] {charLabel}" : $"[{slot.Badge}] {charLabel}",
-                CustomMinimumSize = new Vector2(138, 42),
-            };
-            StyleBoxFlat style = new()
-            {
-                BgColor = slot.Color.ToGodotColor(isEditing ? 0.35f : 0.16f),
-                BorderColor = isEditing ? SlotTheme.FocusGold.ToGodotColor() : slot.Color.ToGodotColor(0.9f),
-                BorderWidthBottom = isEditing ? 3 : 2,
-                BorderWidthLeft = isEditing ? 3 : 2,
-                BorderWidthRight = isEditing ? 3 : 2,
-                BorderWidthTop = isEditing ? 3 : 2,
-                CornerRadiusBottomLeft = 6,
-                CornerRadiusBottomRight = 6,
-                CornerRadiusTopLeft = 6,
-                CornerRadiusTopRight = 6,
-            };
-            card.AddThemeStyleboxOverride("normal", style);
-            card.AddThemeStyleboxOverride("hover", style);
-            card.Pressed += () => SoloLobbyCoordinator.SetEditingSlot(capturedSlot);
-            _slotRow.AddChild(card);
+            bool isEditing = s == SoloLobbyCoordinator.EditingSlot;
+            string charLabel = ResolveLocalizedCharacterLabel(slot.CharacterId);
+            card.Visible = true;
+            card.Text = isEditing ? $"▶ [{slot.Badge}] {charLabel}" : $"[{slot.Badge}] {charLabel}";
+
+            StyleBoxFlat style = _slotStyles[i];
+            style.BgColor = slot.Color.ToGodotColor(isEditing ? 0.35f : 0.16f);
+            style.BorderColor = isEditing ? SlotTheme.FocusGold.ToGodotColor() : slot.Color.ToGodotColor(0.9f);
+            int bw = isEditing ? 3 : 2;
+            style.BorderWidthBottom = bw;
+            style.BorderWidthLeft = bw;
+            style.BorderWidthRight = bw;
+            style.BorderWidthTop = bw;
         }
+    }
+
+    private static string ResolveLocalizedCharacterLabel(string? characterId)
+    {
+        if (string.IsNullOrWhiteSpace(characterId))
+        {
+            return "未选";
+        }
+
+        try
+        {
+            foreach (CharacterModel model in ModelDb.AllCharacters)
+            {
+                if (string.Equals(model.Id.Entry, characterId, StringComparison.OrdinalIgnoreCase) && model.Title != null)
+                {
+                    string title = model.Title.GetFormattedText();
+                    if (!string.IsNullOrWhiteSpace(title))
+                    {
+                        return title;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 本地化未就绪时回退原始 ID
+        }
+
+        return characterId;
     }
 }

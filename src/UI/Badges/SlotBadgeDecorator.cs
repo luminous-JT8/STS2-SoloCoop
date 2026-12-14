@@ -16,6 +16,7 @@ internal sealed class SlotBadgeDecorator : Node2D
 
     private int _slotIndex;
     private bool _isPet;
+    private bool? _lastIsControlled;
     private Label? _badgeLabel;
     private ColorRect? _footRing;
 
@@ -113,6 +114,12 @@ internal sealed class SlotBadgeDecorator : Node2D
         }
 
         bool isControlled = !_isPet && ControlAuthority.CurrentSlot?.Index == _slotIndex;
+        if (_lastIsControlled == isControlled)
+        {
+            return;
+        }
+
+        _lastIsControlled = isControlled;
         RgbColor slotColor = SlotTheme.GetColor(_slotIndex);
 
         _footRing.Color = isControlled

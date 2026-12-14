@@ -1,11 +1,70 @@
 using System.Reflection;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
 using SoloCoop.Core;
 using SoloCoop.Runtime.Flow;
 using SoloCoop.Runtime.Session;
 
 namespace SoloCoop.Patches.Treasure;
+
+/// <summary>
+/// 宝箱房多人选物协调器：支持阵亡队友自动弃权开奖与 Blitz 多轮选物续接。
+/// </summary>
+internal static class TreasureSequenceHelper
+{
+    private static bool _isAutoSkippingDead;
+    public static bool IsAutoSkippingDead => _isAutoSkippingDead;
+
+    public static void StartRoundAndAutoSkipDead(TreasureRoomRelicSynchronizer sync)
+    {
+        if (sync.CurrentRelics == null || sync.CurrentRelics.Count == 0)
+        {
+            return;
+        }
+
+        SequenceToken token = SequenceCoordinator.BeginForAliveSlots(SequenceKind.Treasure);
+        AutoSkipDeadSlots(sync);
+        SequenceCoordinator.AdvanceControlIfActive(token);
+    }
+
+    private static void AutoSkipDeadSlots(TreasureRoomRelicSynchronizer sync)
+    {
+        if (sync.CurrentRelics == null || sync.CurrentRelics.Count == 0)
+        {
+            return;
+        }
+
+        SlotInfo? origin = ControlAuthority.CurrentSlot ?? SoloSession.Slots.BySlot(1);
+        _isAutoSkippingDead = true;
+        try
+        {
+            using (ControlAuthority.EnterSilentScope())
+            {
+                for (int s = 1; s <= SoloSession.PlayerCount; s++)
+                {
+                    SlotInfo? slot = SoloSession.Slots.BySlot(s);
+                    if (slot == null || slot.IsAlive)
+                    {
+                        continue;
+                    }
+
+                    ControlAuthority.RequestSwitch(s, SwitchReason.ForceAlign);
+                    sync.SkipRelicLocally();
+                }
+
+                if (origin != null)
+                {
+                    ControlAuthority.RequestSwitch(origin.Index, SwitchReason.ForceAlign);
+                }
+            }
+        }
+        finally
+        {
+            _isAutoSkippingDead = false;
+        }
+    }
+}
 
 /// <summary>
 /// Purpose: Start per-character Treasure Room relic selection sequence.
@@ -19,15 +78,14 @@ internal static class TreasureRoomRelicSynchronizer_BeginRelicPicking_Patch
 
     private static MethodBase? TargetMethod() => PatchTargets.Resolve(TargetKey);
 
-    private static void Postfix()
+    private static void Postfix(TreasureRoomRelicSynchronizer __instance)
     {
         if (!SoloSession.IsActive)
         {
             return;
         }
 
-        SequenceToken token = SequenceCoordinator.BeginForAliveSlots(SequenceKind.Treasure);
-        SequenceCoordinator.AdvanceControlIfActive(token);
+        TreasureSequenceHelper.StartRoundAndAutoSkipDead(__instance);
     }
 }
 
@@ -43,9 +101,9 @@ internal static class TreasureRoomRelicSynchronizer_PickRelicLocally_Patch
 
     private static MethodBase? TargetMethod() => PatchTargets.Resolve(TargetKey);
 
-    private static void Postfix()
+    private static void Postfix(TreasureRoomRelicSynchronizer __instance)
     {
-        if (!SoloSession.IsActive)
+        if (!SoloSession.IsActive || TreasureSequenceHelper.IsAutoSkippingDead)
         {
             return;
         }
@@ -54,7 +112,23 @@ internal static class TreasureRoomRelicSynchronizer_PickRelicLocally_Patch
         if (token.IsValid && token.Kind == SequenceKind.Treasure && ControlAuthority.CurrentSlot != null)
         {
             SequenceCoordinator.MarkDone(token, ControlAuthority.CurrentSlot.Index);
-            Callable.From(() => SequenceCoordinator.AdvanceControlIfActive(token)).CallDeferred();
+            Callable.From(() =>
+            {
+                if (!SoloSession.IsActive)
+                {
+                    return;
+                }
+
+                if (!SequenceCoordinator.IsComplete(token))
+                {
+                    SequenceCoordinator.AdvanceControlIfActive(token);
+                }
+                else if (__instance.CurrentRelics is { Count: > 0 })
+                {
+                    // Blitz 模式存在第 2 轮宝箱选物，上一轮全员选完后自动开启下一轮序列
+                    TreasureSequenceHelper.StartRoundAndAutoSkipDead(__instance);
+                }
+            }).CallDeferred();
         }
     }
 }

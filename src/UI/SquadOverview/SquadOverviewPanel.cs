@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Godot;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
 using SoloCoop.Input;
 using SoloCoop.Runtime.Flow;
@@ -175,7 +176,7 @@ internal sealed class SquadOverviewPanel : CanvasLayer
             child.QueueFree();
         }
 
-        _snapshot.Rebuild(_combatState);
+        _snapshot.Rebuild(_combatState, includeCardDetails: true);
 
         for (int i = 0; i < _snapshot.ActiveCount; i++)
         {
@@ -238,21 +239,31 @@ internal sealed class SquadOverviewPanel : CanvasLayer
             handFlow.AddThemeConstantOverride("h_separation", 6);
             handFlow.AddThemeConstantOverride("v_separation", 6);
             int capturedSlot = s.Slot;
+            bool slotEnded = TurnFlowController.HasEndedTurn(s.Slot);
             for (int c = 0; c < s.HandLength; c++)
             {
                 CardBrief brief = s.Hand[c];
-                string upg = brief.Upgraded ? "+" : string.Empty;
+                bool canPlayNow = s.Alive && brief.Playable && !slotEnded;
+                string statusTip = !s.Alive
+                    ? "角色已阵亡"
+                    : (canPlayNow ? "当前可打出（点击切换并直接出牌）" : "当前不可打出（点击切换至该角色视角）");
+                string descTip = string.IsNullOrWhiteSpace(brief.Description) ? "（无牌面描述）" : brief.Description;
+
+                // CardModel.Title 自身已包含 +/+N 升级后缀，不再追加 "+"
                 Button btn = new()
                 {
-                    Text = $"[{brief.Cost}] {brief.Title}{upg}",
-                    Disabled = !s.Alive || !brief.Playable,
+                    Text = $"[{brief.CostText}] {brief.Title}",
+                    Disabled = !s.Alive,
+                    Modulate = canPlayNow ? Colors.White : new Color(0.65f, 0.67f, 0.74f, 0.78f),
+                    TooltipText = $"{brief.Title}   费用：{brief.CostText}\n{statusTip}\n{descTip}",
                     CustomMinimumSize = new Vector2(0, 32),
                 };
                 CardBrief capturedCard = brief;
+                bool capturedAutoPlay = canPlayNow;
                 btn.Pressed += () =>
                 {
                     Close();
-                    GhostCardTakeover.RequestTakeover(capturedSlot, capturedCard.ModelRef, capturedCard.CardId);
+                    GhostCardTakeover.RequestTakeover(capturedSlot, capturedCard.ModelRef, capturedCard.CardId, autoPlayCard: capturedAutoPlay);
                 };
                 handFlow.AddChild(btn);
             }
@@ -269,7 +280,7 @@ internal sealed class SquadOverviewPanel : CanvasLayer
         {
             if (p != null)
             {
-                potions.Add(p.Id.Entry);
+                potions.Add(FormatLocalizedName(p.Title, p.Id.Entry));
             }
         }
 
@@ -278,12 +289,30 @@ internal sealed class SquadOverviewPanel : CanvasLayer
         {
             if (r != null)
             {
-                relics.Add(r.Id.Entry);
+                relics.Add(FormatLocalizedName(r.Title, r.Id.Entry));
             }
         }
 
         string potionStr = potions.Count > 0 ? string.Join(", ", potions) : "无";
         string relicStr = relics.Count > 0 ? $"{relics.Count} 件 ({string.Join(", ", relics.GetRange(0, System.Math.Min(relics.Count, 5)))}{(relics.Count > 5 ? "..." : "")})" : "无";
         return $"药水：{potionStr}  |  遗物：{relicStr}";
+    }
+
+    private static string FormatLocalizedName(LocString? loc, string fallback)
+    {
+        if (loc == null)
+        {
+            return fallback;
+        }
+
+        try
+        {
+            string formatted = CardTextFormatter.StripBbCode(loc.GetFormattedText());
+            return string.IsNullOrWhiteSpace(formatted) ? fallback : formatted;
+        }
+        catch
+        {
+            return fallback;
+        }
     }
 }

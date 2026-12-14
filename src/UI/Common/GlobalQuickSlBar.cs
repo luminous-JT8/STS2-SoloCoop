@@ -13,6 +13,9 @@ internal sealed class GlobalQuickSlBar : CanvasLayer
 {
     private const string NodeTag = "SoloCoopGlobalQuickSlBar";
     private Button? _button;
+    private bool? _lastVisible;
+    private bool? _lastDisabled;
+    private string? _lastKey;
 
     public static void Attach(Node host)
     {
@@ -41,8 +44,19 @@ internal sealed class GlobalQuickSlBar : CanvasLayer
             return;
         }
 
-        _button.Visible = SoloSession.IsActive;
-        _button.Disabled = QuickSaveLoadController.IsReloading;
+        bool visible = SoloSession.IsActive;
+        if (_lastVisible != visible)
+        {
+            _button.Visible = visible;
+            _lastVisible = visible;
+        }
+
+        bool disabled = QuickSaveLoadController.IsReloading;
+        if (_lastDisabled != disabled)
+        {
+            _button.Disabled = disabled;
+            _lastDisabled = disabled;
+        }
     }
 
     private void BuildUi()
@@ -107,6 +121,12 @@ internal sealed class GlobalQuickSlBar : CanvasLayer
         }
 
         string key = SoloConfig.Current.Hotkeys.QuickSaveLoad;
+        if (string.Equals(_lastKey, key, System.StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastKey = key;
         _button.Text = $"↻ 快速SL ({key})";
         _button.TooltipText = $"重新读取本层开始时的 SoloCoop 存档（热键 {key}，先古/事件/商店/篝火/战斗全房间通用）";
     }

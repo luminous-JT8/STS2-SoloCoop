@@ -27,6 +27,9 @@ internal static class SoloSaveSidecar
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
+    // 记忆上次成功落盘的签名，避免每次进商店/事件/战斗触发 SaveRun 时重复同步写盘
+    private static string? _lastWrittenKey;
+
     public static string GetSidecarPath(long startTime, string? overrideDir = null)
     {
         string root = overrideDir
@@ -37,6 +40,12 @@ internal static class SoloSaveSidecar
     public static void Write(long startTime, IReadOnlyList<ulong> slotNetIds, SoloMode mode, string? overrideDir = null)
     {
         string path = GetSidecarPath(startTime, overrideDir);
+        string writeKey = $"{path}|{startTime}|{(int)mode}|{string.Join(",", slotNetIds)}";
+        if (string.Equals(_lastWrittenKey, writeKey, StringComparison.Ordinal) && File.Exists(path))
+        {
+            return;
+        }
+
         try
         {
             string? dir = Path.GetDirectoryName(path);
@@ -52,6 +61,7 @@ internal static class SoloSaveSidecar
                 SlotNetIds = new List<ulong>(slotNetIds),
             };
             File.WriteAllText(path, JsonSerializer.Serialize(data, JsonOptions));
+            _lastWrittenKey = writeKey;
             SoloLog.Event("save-mark", $"startTime={startTime} slots={slotNetIds.Count} mode={mode}");
         }
         catch (Exception ex)

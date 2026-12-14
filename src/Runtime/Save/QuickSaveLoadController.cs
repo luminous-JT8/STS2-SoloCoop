@@ -96,8 +96,9 @@ internal static class QuickSaveLoadController
 
             await NGame.Instance.Transition.FadeOut(0.25f);
 
-            // Clear any pending switch guards before tearing down the current run.
+            // Clear any pending switch guards and reward serialization gates before tearing down the current run.
             SwitchGuard.ClearAll();
+            Patches.Rewards.RewardsSet_Offer_Patch.ResetGate();
 
             // Clean up current run (also cleanly resets SoloSession via RunManager_CleanUp_Patch).
             RunManager.Instance.CleanUp();

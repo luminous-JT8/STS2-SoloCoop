@@ -54,7 +54,7 @@ internal static class MapSelectionSynchronizer_BeforeMove_Patch
         }
 
         SequenceCoordinator.Abort("map-room-transition");
-        ControlAuthority.RequestSwitch(1, SwitchReason.Restore);
+        ControlAuthority.SwitchToFirstAliveSlot(SwitchReason.Restore);
     }
 }
 

@@ -68,10 +68,11 @@ internal static class NOverlayStack_Remove_Patch
 
         bool hasBlockingOverlay = OverlaySwitchPolicy.IsBlockingOverlay(__instance);
         SwitchGuard.NotifyFlowBlock(SwitchGuard.OverlayModal, hasBlockingOverlay);
-        if (!hasBlockingOverlay)
+        bool handSelecting = GameSessionBridge.CombatUiAdapter.ActiveHand is { IsInCardSelection: true };
+        if (!hasBlockingOverlay && !handSelecting)
         {
             SwitchGuard.NotifyFlowBlock(SwitchGuard.CardSelectOpen, false);
-            ControlAuthority.PopForeground();
+            ControlAuthority.PopForeground(ForegroundSource.OverlaySelection);
         }
     }
 }

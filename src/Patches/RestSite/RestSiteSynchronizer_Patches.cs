@@ -1,8 +1,12 @@
+using System.Collections;
 using System.Reflection;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.RestSite;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
 using SoloCoop.Core;
 using SoloCoop.Runtime.Flow;
 using SoloCoop.Runtime.Session;
@@ -119,8 +123,91 @@ internal static class NRestSiteRoom__Ready_Patch
 
     private static MethodBase? TargetMethod() => PatchTargets.Resolve(TargetKey);
 
-    private static void Postfix(MegaCrit.Sts2.Core.Nodes.Rooms.NRestSiteRoom __instance)
+    private static void Postfix(NRestSiteRoom __instance)
     {
         GameSessionBridge.OnRestSiteRoomReady(__instance);
+        if (!SoloSession.IsActive || __instance?.Characters == null)
+        {
+            return;
+        }
+
+        // 支持直接左键点击篝火旁围坐的原版队友角色模型切换该角色的篝火决策（Mend 瞄准时不拦截）
+        foreach (NRestSiteCharacter character in __instance.Characters)
+        {
+            if (character?.Hitbox == null || character.Player == null)
+            {
+                continue;
+            }
+
+            NRestSiteCharacter captured = character;
+            captured.Hitbox.GuiInput += @event =>
+            {
+                if (!SoloSession.IsActive || @event is not InputEventMouseButton mb
+                    || mb.ButtonIndex != MouseButton.Left || mb.Pressed)
+                {
+                    return;
+                }
+
+                if (NTargetManager.Instance.IsInSelection
+                    || NTargetManager.Instance.LastTargetingFinishedFrame == __instance.GetTree().GetFrame())
+                {
+                    return;
+                }
+
+                SlotInfo? slot = SoloSession.Slots.ByNetId(captured.Player.NetId);
+                if (slot != null && slot.IsAlive && !SequenceCoordinator.IsDone(slot.Index))
+                {
+                    ControlAuthority.RequestSwitch(slot.Index, SwitchReason.HudClick);
+                }
+            };
+        }
+    }
+}
+
+/// <summary>
+/// 用途：离开篝火房时自动为其余全部本地槽位（含阵亡角色或未选完直接点地图跳过的角色）完成篝火退出同步（RST-01C），
+/// 防止 RestSiteRoom.Exit 中的 AfterAllRestSitesCompleted 永久挂起导致黑屏。
+/// 触发点：RestSiteSynchronizer.BeforeLocalRestSiteExited()
+/// </summary>
+[HarmonyPatch]
+internal static class RestSiteSynchronizer_BeforeLocalRestSiteExited_Patch
+{
+    private const string TargetKey = "RST-01C";
+
+    private static readonly FieldInfo? RestSitesField =
+        AccessTools.Field(typeof(RestSiteSynchronizer), "_restSites");
+
+    private static MethodBase? TargetMethod() => PatchTargets.Resolve(TargetKey);
+
+    private static void Postfix(RestSiteSynchronizer __instance)
+    {
+        if (!SoloSession.IsActive || VoteAutoCompleter.IsAutoFilling)
+        {
+            return;
+        }
+
+        VoteAutoCompleter.FillRemainingSlots(
+            "rest-site-exit",
+            _ => __instance.BeforeLocalRestSiteExited(),
+            includeDead: true);
+
+        // 兜底：若某个槽位初始 options 为空导致 BeforeLocalRestSiteExited 未触发 SetResult，在此确保全部完成
+        if (RestSitesField?.GetValue(__instance) is IEnumerable entries)
+        {
+            FieldInfo? tcsField = null;
+            foreach (object? entry in entries)
+            {
+                if (entry == null)
+                {
+                    continue;
+                }
+
+                tcsField ??= AccessTools.Field(entry.GetType(), "completionTaskSource");
+                if (tcsField?.GetValue(entry) is TaskCompletionSource tcs)
+                {
+                    tcs.TrySetResult();
+                }
+            }
+        }
     }
 }

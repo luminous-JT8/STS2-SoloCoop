@@ -36,6 +36,12 @@ internal interface ILocalContextAdapter
 internal interface IRebindAdapter
 {
     string Key { get; }
+
+    /// <summary>
+    /// 指示在静默自动投票（SilentScope）期间是否仍需重绑（仅纯数据同步器需为 true，重型 Godot UI 适配器应为 false）。
+    /// </summary>
+    bool RebindDuringSilentScope => false;
+
     bool TryRebind(ulong targetNetId);
 }
 
@@ -61,11 +67,16 @@ internal static class SynchronizerRegistry
         Adapters.Add(adapter);
     }
 
-    public static void RebindAll(ulong targetNetId)
+    public static void RebindAll(ulong targetNetId, bool silentOnly = false)
     {
         for (int i = 0; i < Adapters.Count; i++)
         {
             IRebindAdapter adapter = Adapters[i];
+            if (silentOnly && !adapter.RebindDuringSilentScope)
+            {
+                continue;
+            }
+
             try
             {
                 if (!adapter.TryRebind(targetNetId))
@@ -90,8 +101,17 @@ internal static class SynchronizerRegistry
 /// Single authority for switching the controlled local slot P1..P4 (Design Doc §2.2.3).
 /// Guarantees INV-1: LoopbackNetService.CurrentSenderId == LocalContext.NetId == CurrentSlot.NetId.
 /// </summary>
+internal enum ForegroundSource
+{
+    Any = 0,
+    HandSelection = 1,
+    OverlaySelection = 2,
+}
+
 internal static class ControlAuthority
 {
+    private readonly record struct ForegroundEntry(int RestoreSlot, ForegroundSource Source);
+
     private sealed class SilentScopeLease : IDisposable
     {
         private bool _disposed;
@@ -111,7 +131,7 @@ internal static class ControlAuthority
         }
     }
 
-    private static readonly Stack<int> ForegroundStack = new();
+    private static readonly Stack<ForegroundEntry> ForegroundStack = new();
     private static ILocalContextAdapter? _contextAdapter;
     private static int _silentDepth;
 
@@ -203,10 +223,11 @@ internal static class ControlAuthority
         }
 
         // Step 4-6: Update sender, LocalContext, and synchronizers in fixed order
+        // 静默作用域内仅切换数据同步器（跳过 TopBar/CombatUi/EventRoom 等重型 UI 节点重建，消除进房与投票卡顿）
         SlotInfo? prev = CurrentSlot;
         SoloSession.NetHandle?.SetSender(target.NetId);
         _contextAdapter?.SetNetId(target.NetId);
-        SynchronizerRegistry.RebindAll(target.NetId);
+        SynchronizerRegistry.RebindAll(target.NetId, silentOnly: IsSilent);
 
         // Step 7: Commit current slot & notify UI (unless silent)
         CurrentSlot = target;
@@ -281,7 +302,29 @@ internal static class ControlAuthority
         }
     }
 
-    public static void PushForeground(int slotIndex, SwitchReason reason = SwitchReason.ChooserForeground)
+    public static SwitchResult SwitchToFirstAliveSlot(SwitchReason reason)
+    {
+        if (!SoloSession.IsActive || SoloSession.PlayerCount <= 0)
+        {
+            return SwitchResult.Rejected;
+        }
+
+        for (int s = 1; s <= SoloSession.PlayerCount; s++)
+        {
+            SlotInfo? info = SoloSession.Slots.BySlot(s);
+            if (info != null && info.IsAlive)
+            {
+                return RequestSwitch(s, reason);
+            }
+        }
+
+        return RequestSwitch(1, reason);
+    }
+
+    public static void PushForeground(
+        int slotIndex,
+        SwitchReason reason = SwitchReason.ChooserForeground,
+        ForegroundSource source = ForegroundSource.Any)
     {
         if (!SoloSession.IsActive)
         {
@@ -289,21 +332,27 @@ internal static class ControlAuthority
         }
 
         int prevSlot = CurrentSlot?.Index ?? 1;
-        ForegroundStack.Push(prevSlot);
-        SoloLog.Event("chooser-foreground", $"prev={prevSlot} target={slotIndex}");
+        ForegroundStack.Push(new ForegroundEntry(prevSlot, source));
+        SoloLog.Event("chooser-foreground", $"prev={prevSlot} target={slotIndex} source={source}");
         RequestSwitch(slotIndex, reason);
     }
 
-    public static void PopForeground()
+    public static void PopForeground(ForegroundSource source = ForegroundSource.Any)
     {
         if (!SoloSession.IsActive || ForegroundStack.Count == 0)
         {
             return;
         }
 
-        int restoreSlot = ForegroundStack.Pop();
-        SoloLog.Event("chooser-restore", $"restore={restoreSlot}");
-        RequestSwitch(restoreSlot, SwitchReason.Restore);
+        ForegroundEntry top = ForegroundStack.Peek();
+        if (source != ForegroundSource.Any && top.Source != ForegroundSource.Any && top.Source != source)
+        {
+            return;
+        }
+
+        ForegroundStack.Pop();
+        SoloLog.Event("chooser-restore", $"restore={top.RestoreSlot} source={source}");
+        RequestSwitch(top.RestoreSlot, SwitchReason.Restore);
     }
 
     public static void AssertConsistent(string source)

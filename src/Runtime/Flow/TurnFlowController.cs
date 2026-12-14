@@ -14,7 +14,11 @@ internal static class TurnFlowController
 
     public static bool HasEndedTurn(int slotIndex) => EndedSlots.Contains(slotIndex);
 
-    public static void OnPlayerTurnStarted()
+    /// <summary>
+    /// 玩家回合开始时（或抽牌前钩子触发时）重置已结束槽位并切换至第一位存活角色。
+    /// 若传入有效的首选存活槽位（例如单人额外回合），则优先切至该槽位。
+    /// </summary>
+    public static void OnPlayerTurnStarted(int preferredSlot = -1)
     {
         EndedSlots.Clear();
         if (!SoloSession.IsActive)
@@ -22,11 +26,25 @@ internal static class TurnFlowController
             return;
         }
 
-        int firstAlive = FindFirstAliveSlot();
-        if (firstAlive > 0)
+        int targetSlot = -1;
+        if (preferredSlot > 0)
         {
-            SoloLog.Event("turn-advance", $"phase=turn-start target={firstAlive}");
-            ControlAuthority.RequestSwitch(firstAlive, SwitchReason.AutoAfterEndTurn);
+            SlotInfo? preferred = SoloSession.Slots.BySlot(preferredSlot);
+            if (preferred != null && preferred.IsAlive)
+            {
+                targetSlot = preferredSlot;
+            }
+        }
+
+        if (targetSlot <= 0)
+        {
+            targetSlot = FindFirstAliveSlot();
+        }
+
+        if (targetSlot > 0)
+        {
+            SoloLog.Event("turn-advance", $"phase=turn-start target={targetSlot}");
+            ControlAuthority.RequestSwitch(targetSlot, SwitchReason.AutoAfterEndTurn);
         }
     }
 

@@ -1,9 +1,16 @@
 using System;
 using System.Reflection;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Platform;
+using MegaCrit.Sts2.Core.Runs;
 using SoloCoop.Core;
+using SoloCoop.Runtime.Lobby;
 using SoloCoop.Runtime.Session;
+using SoloCoop.UI;
 
 namespace SoloCoop.Patches.Net;
 
@@ -19,11 +26,78 @@ internal static class SoloPlayerNameResolver
             return null;
         }
 
-        if (SoloSession.Slots.ByNetId(playerId) == null)
+        SlotInfo? slot = SoloSession.Slots.ByNetId(playerId);
+        if (slot == null)
         {
             return null;
         }
 
+        string badge = SlotTheme.GetBadge(slot.Index);
+        string? charTitle = TryResolveCharacterTitle(playerId, slot.CharacterId);
+        if (!string.IsNullOrWhiteSpace(charTitle))
+        {
+            return $"{badge} · {charTitle}";
+        }
+
+        string baseName = ResolveBaseLocalName();
+        return $"{badge} · {baseName}";
+    }
+
+    private static string? TryResolveCharacterTitle(ulong playerId, string fallbackCharId)
+    {
+        try
+        {
+            Player? runPlayer = RunManager.Instance?.DebugOnlyGetState()?.GetPlayer(playerId);
+            if (runPlayer?.Character?.Title != null)
+            {
+                string formatted = runPlayer.Character.Title.GetFormattedText();
+                if (!string.IsNullOrWhiteSpace(formatted))
+                {
+                    return formatted;
+                }
+            }
+
+            StartRunLobby? lobby = SoloLobbyCoordinator.ActiveLobby;
+            if (lobby != null)
+            {
+                foreach (StartRunLobbyPlayer lp in lobby.Players)
+                {
+                    if (lp.id == playerId && lp.character?.Title != null)
+                    {
+                        string formatted = lp.character.Title.GetFormattedText();
+                        if (!string.IsNullOrWhiteSpace(formatted))
+                        {
+                            return formatted;
+                        }
+                    }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(fallbackCharId))
+            {
+                foreach (CharacterModel model in ModelDb.AllCharacters)
+                {
+                    if (string.Equals(model.Id.Entry, fallbackCharId, StringComparison.OrdinalIgnoreCase) && model.Title != null)
+                    {
+                        string formatted = model.Title.GetFormattedText();
+                        if (!string.IsNullOrWhiteSpace(formatted))
+                        {
+                            return formatted;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 本地化尚未就绪时安全回退至玩家昵称
+        }
+
+        return null;
+    }
+
+    private static string ResolveBaseLocalName()
+    {
         if (!string.IsNullOrWhiteSpace(_cachedLocalName))
         {
             return _cachedLocalName;
@@ -69,6 +143,26 @@ internal static class SoloPlayerNameResolver
 internal static class PlatformUtil_GetPlayerName_Patch
 {
     private const string TargetKey = "NET-03";
+
+    private static MethodBase? TargetMethod() => PatchTargets.Resolve(TargetKey);
+
+    private static void Postfix(ulong playerId, ref string __result)
+    {
+        string? resolved = SoloPlayerNameResolver.ResolveDisplayName(playerId);
+        if (!string.IsNullOrEmpty(resolved))
+        {
+            __result = resolved;
+        }
+    }
+}
+
+/// <summary>
+/// 用途：统一拦截 GetPlayerNameRaw，确保大厅与左侧原版多人状态栏（MegaLabel）展示带 P1..P4 标识的角色名（NET-03B）。
+/// </summary>
+[HarmonyPatch]
+internal static class PlatformUtil_GetPlayerNameRaw_Patch
+{
+    private const string TargetKey = "NET-03B";
 
     private static MethodBase? TargetMethod() => PatchTargets.Resolve(TargetKey);
 

@@ -28,6 +28,7 @@ internal static class NPauseMenu_OnSaveAndQuit_Patch
         SequenceCoordinator.Abort("pause-save-and-quit");
         TurnFlowController.Reset();
         RewardDedupeGuard.Clear();
+        Rewards.RewardsSet_Offer_Patch.ResetGate();
         SwitchGuard.ClearAll();
         SoloLog.Info("Cleaned transient SoloCoop state before Save & Quit / Restart.");
     }

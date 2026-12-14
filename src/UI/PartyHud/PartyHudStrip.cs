@@ -16,10 +16,21 @@ internal sealed class PartyHudStrip : CanvasLayer
     private const string NodeTag = "SoloCoopPartyHudStrip";
     private const double RefreshIntervalSec = 0.1;
 
+    private struct SlotRenderCache
+    {
+        public bool Initialized;
+        public bool Visible;
+        public bool Disabled;
+        public string Text;
+        public int VisualState;
+    }
+
     private readonly PartySnapshot _snapshot = new();
     private readonly Button[] _cards = new Button[SlotTheme.MaxSlots];
     private readonly StyleBoxFlat[] _styles = new StyleBoxFlat[SlotTheme.MaxSlots];
+    private readonly SlotRenderCache[] _cache = new SlotRenderCache[SlotTheme.MaxSlots];
     private CombatState? _combatState;
+    private bool? _lastStripVisible;
 
     public static void Attach(Node host, CombatState state)
     {
@@ -51,13 +62,24 @@ internal sealed class PartyHudStrip : CanvasLayer
 
         if (!SoloSession.IsActive)
         {
-            Visible = false;
+            if (_lastStripVisible != false)
+            {
+                Visible = false;
+                _lastStripVisible = false;
+            }
+
             return;
         }
 
         SwitchGuard.Tick(RefreshIntervalSec);
-        Visible = SoloConfig.Current.Ui.ShowPartyHud;
-        if (Visible)
+        bool showHud = SoloConfig.Current.Ui.ShowPartyHud;
+        if (_lastStripVisible != showHud)
+        {
+            Visible = showHud;
+            _lastStripVisible = showHud;
+        }
+
+        if (showHud)
         {
             RefreshNow();
         }
@@ -151,7 +173,7 @@ internal sealed class PartyHudStrip : CanvasLayer
             return;
         }
 
-        _snapshot.Rebuild(_combatState);
+        _snapshot.Rebuild(_combatState, includeCardDetails: false, includeHandCards: false);
 
         for (int i = 0; i < SlotTheme.MaxSlots; i++)
         {
@@ -161,9 +183,16 @@ internal sealed class PartyHudStrip : CanvasLayer
                 continue;
             }
 
+            ref SlotRenderCache cache = ref _cache[i];
             if (i >= _snapshot.ActiveCount)
             {
-                card.Visible = false;
+                if (!cache.Initialized || cache.Visible)
+                {
+                    card.Visible = false;
+                    cache.Initialized = true;
+                    cache.Visible = false;
+                }
+
                 continue;
             }
 
@@ -183,26 +212,49 @@ internal sealed class PartyHudStrip : CanvasLayer
             string starsPart = s.Stars > 0 ? $" ★{s.Stars}" : string.Empty;
             string potionPart = s.HasUsablePotion ? " 🧪" : string.Empty;
             string blockPart = s.Block > 0 ? $" 🛡{s.Block}" : string.Empty;
+            string nextText = $"[{SlotTheme.GetBadge(s.Slot)}] {s.Hp}/{s.MaxHp}HP{blockPart}  {statusText}\n⚡{s.Energy}/{s.MaxEnergy}{starsPart}  🃏{s.HandCount}{potionPart}";
+            bool nextDisabled = !s.Alive;
+            int nextVisualState = !s.Alive ? 1 : (s.IsCurrent ? 2 : 3);
 
-            card.Visible = true;
-            card.Disabled = !s.Alive;
-            card.Text = $"[{SlotTheme.GetBadge(s.Slot)}] {s.Hp}/{s.MaxHp}HP{blockPart}  {statusText}\n⚡{s.Energy}/{s.MaxEnergy}{starsPart}  🃏{s.HandCount}{potionPart}";
+            if (!cache.Initialized || !cache.Visible)
+            {
+                card.Visible = true;
+                cache.Visible = true;
+            }
 
-            if (!s.Alive)
+            if (!cache.Initialized || cache.Disabled != nextDisabled)
             {
-                style.BgColor = new Color(0.15f, 0.15f, 0.17f, 0.72f);
-                style.BorderColor = new Color(0.40f, 0.40f, 0.45f, 0.80f);
+                card.Disabled = nextDisabled;
+                cache.Disabled = nextDisabled;
             }
-            else if (s.IsCurrent)
+
+            if (!cache.Initialized || !string.Equals(cache.Text, nextText, System.StringComparison.Ordinal))
             {
-                style.BgColor = slotColor.ToGodotColor(0.36f);
-                style.BorderColor = SlotTheme.FocusGold.ToGodotColor();
+                card.Text = nextText;
+                cache.Text = nextText;
             }
-            else
+
+            if (!cache.Initialized || cache.VisualState != nextVisualState)
             {
-                style.BgColor = slotColor.ToGodotColor(0.18f);
-                style.BorderColor = slotColor.ToGodotColor(0.85f);
+                cache.VisualState = nextVisualState;
+                if (nextVisualState == 1)
+                {
+                    style.BgColor = new Color(0.15f, 0.15f, 0.17f, 0.72f);
+                    style.BorderColor = new Color(0.40f, 0.40f, 0.45f, 0.80f);
+                }
+                else if (nextVisualState == 2)
+                {
+                    style.BgColor = slotColor.ToGodotColor(0.36f);
+                    style.BorderColor = SlotTheme.FocusGold.ToGodotColor();
+                }
+                else
+                {
+                    style.BgColor = slotColor.ToGodotColor(0.18f);
+                    style.BorderColor = slotColor.ToGodotColor(0.85f);
+                }
             }
+
+            cache.Initialized = true;
         }
     }
 }

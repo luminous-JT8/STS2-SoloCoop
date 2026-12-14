@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using System.Threading.Tasks;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.GameActions;
 using SoloCoop.Core;
@@ -31,17 +32,39 @@ internal static class UsePotionAction_Watchdog_Patch
         ControlAuthority.ForceAlign(__instance.OwnerId, "UsePotionAction");
     }
 
-    private static Exception? Finalizer(Exception? __exception)
+    private static void Postfix(ref Task __result)
     {
-        if (SoloSession.IsActive)
+        if (!SoloSession.IsActive)
         {
-            SwitchGuard.NotifyFlowBlock(SwitchGuard.ActionRunning, false);
-            if (__exception != null)
-            {
-                SoloLog.Error("UsePotionAction threw exception; released action-running guard", __exception);
-            }
+            return;
         }
 
-        return __exception;
+        if (__result == null || __result.IsCompleted)
+        {
+            SwitchGuard.NotifyFlowBlock(SwitchGuard.ActionRunning, false);
+            return;
+        }
+
+        __result = GuardAsync(__result);
+    }
+
+    private static async Task GuardAsync(Task inner)
+    {
+        try
+        {
+            await inner;
+        }
+        catch (Exception ex)
+        {
+            SoloLog.Error("UsePotionAction threw exception; released action-running guard", ex);
+            throw;
+        }
+        finally
+        {
+            if (SoloSession.IsActive)
+            {
+                SwitchGuard.NotifyFlowBlock(SwitchGuard.ActionRunning, false);
+            }
+        }
     }
 }

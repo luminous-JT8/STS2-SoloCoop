@@ -1,3 +1,4 @@
+using System.Text;
 using Godot;
 using SoloCoop.Runtime.Flow;
 using SoloCoop.Runtime.Session;
@@ -14,6 +15,9 @@ internal sealed class SequenceProgressBar : CanvasLayer
     private Label? _title;
     private HBoxContainer? _slotRow;
     private PanelContainer? _panel;
+    private bool _lastVisible;
+    private string _lastSignature = string.Empty;
+    private string _lastTitle = string.Empty;
 
     public static void Attach(Node host)
     {
@@ -132,12 +136,35 @@ internal sealed class SequenceProgressBar : CanvasLayer
 
         if (!SoloSession.IsActive || !token.IsValid || SequenceCoordinator.IsComplete(token))
         {
-            _panel.Visible = false;
+            if (_lastVisible || _panel.Visible)
+            {
+                _panel.Visible = false;
+                _lastVisible = false;
+                _lastSignature = string.Empty;
+            }
+
             return;
         }
 
+        int current = ControlAuthority.CurrentSlot?.Index ?? 1;
+        StringBuilder sig = new();
+        sig.Append((int)token.Kind).Append('|').Append(current);
+        foreach (int slotIndex in SequenceCoordinator.Slots)
+        {
+            sig.Append('|').Append(slotIndex).Append(':').Append(SequenceCoordinator.IsDone(slotIndex) ? '1' : '0');
+        }
+
+        string nextSignature = sig.ToString();
+        if (_lastVisible && string.Equals(_lastSignature, nextSignature, System.StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastVisible = true;
+        _lastSignature = nextSignature;
         _panel.Visible = true;
-        _title.Text = token.Kind switch
+
+        string nextTitle = token.Kind switch
         {
             SequenceKind.Event => "事件进度:",
             SequenceKind.RestSite => "篝火决策:",
@@ -145,13 +172,18 @@ internal sealed class SequenceProgressBar : CanvasLayer
             SequenceKind.Reward => "奖励领取:",
             _ => "小队进度:",
         };
+        if (!string.Equals(_lastTitle, nextTitle, System.StringComparison.Ordinal))
+        {
+            _title.Text = nextTitle;
+            _lastTitle = nextTitle;
+        }
 
         foreach (Node child in _slotRow.GetChildren())
         {
+            _slotRow.RemoveChild(child);
             child.QueueFree();
         }
 
-        int current = ControlAuthority.CurrentSlot?.Index ?? 1;
         foreach (int slotIndex in SequenceCoordinator.Slots)
         {
             bool done = SequenceCoordinator.IsDone(slotIndex);

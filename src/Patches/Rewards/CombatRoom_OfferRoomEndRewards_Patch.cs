@@ -48,39 +48,78 @@ internal static class CombatRoom_OfferRoomEndRewards_Patch
     private static async Task OfferRoomEndRewardsSerializedAsync(CombatRoom room)
     {
         List<RewardsSet> rewards = new();
-        foreach (Player player in room.CombatState.Players)
-        {
-            rewards.Add(await RewardsCmd.GenerateForRoomEnd(player, room));
-        }
+        SlotInfo? origin = ControlAuthority.CurrentSlot;
 
-        foreach (RewardsSet reward in rewards)
+        // 生成每位角色的奖励与战后奖励钩子时，在静默作用域下对齐对应槽位（0 次 UI 重建开销）
+        using (ControlAuthority.EnterSilentScope())
         {
-            await Hook.BeforeCombatRewardOffered(reward, room.CombatState.RunState, room);
-        }
-
-        _ = TaskHelper.RunSafely(OfferSequentiallyAsync(rewards));
-    }
-
-    private static async Task OfferSequentiallyAsync(List<RewardsSet> rewards)
-    {
-        List<RewardsSet> aliveRewards = new();
-        foreach (RewardsSet set in rewards)
-        {
-            if (set?.Player?.Creature != null && !set.Player.Creature.IsDead)
+            foreach (Player player in room.CombatState.Players)
             {
-                aliveRewards.Add(set);
+                SlotInfo? slot = SoloSession.Slots.ByNetId(player.NetId);
+                if (slot != null)
+                {
+                    ControlAuthority.RequestSwitch(slot.Index, SwitchReason.ForceAlign);
+                }
+
+                rewards.Add(await RewardsCmd.GenerateForRoomEnd(player, room));
+            }
+
+            foreach (RewardsSet reward in rewards)
+            {
+                if (reward == null)
+                {
+                    continue;
+                }
+
+                if (reward.Player != null)
+                {
+                    SlotInfo? slot = SoloSession.Slots.ByNetId(reward.Player.NetId);
+                    if (slot != null)
+                    {
+                        ControlAuthority.RequestSwitch(slot.Index, SwitchReason.ForceAlign);
+                    }
+                }
+
+                await Hook.BeforeCombatRewardOffered(reward, room.CombatState.RunState, room);
+            }
+
+            if (origin != null)
+            {
+                ControlAuthority.RequestSwitch(origin.Index, SwitchReason.ForceAlign);
             }
         }
 
-        for (int i = 0; i < aliveRewards.Count; i++)
+        // 与原版 CombatRoom.OfferRoomEndRewards 一致：后台异步串行弹出奖励窗口并立即返回，
+        // 避免阻塞 StartPreFinishedCombat -> NGame.LoadRun -> Transition.FadeIn 导致战后 SL/重进永久黑屏
+        _ = TaskHelper.RunSafely(OfferSequentiallyAsync(room, rewards));
+    }
+
+    private static async Task OfferSequentiallyAsync(CombatRoom room, List<RewardsSet> rewards)
+    {
+        List<RewardsSet> offerableRewards = new();
+        foreach (RewardsSet set in rewards)
         {
-            if (!SoloSession.IsActive)
+            if (set?.Player == null)
+            {
+                continue;
+            }
+
+            bool isAlive = set.Player.Creature != null && !set.Player.Creature.IsDead;
+            if (isAlive || set.Rewards.Count > 0)
+            {
+                offerableRewards.Add(set);
+            }
+        }
+
+        for (int i = 0; i < offerableRewards.Count; i++)
+        {
+            if (!SoloSession.IsActive || !ReferenceEquals(RunManager.Instance?.DebugOnlyGetState()?.CurrentRoom, room))
             {
                 break;
             }
 
-            RewardsSet set = aliveRewards[i];
-            bool isLast = i == aliveRewards.Count - 1;
+            RewardsSet set = offerableRewards[i];
+            bool isLast = i == offerableRewards.Count - 1;
             ControlAuthority.ForceAlign(set.Player.NetId, "CombatRoom.OfferRoomEndRewards");
 
             RewardSerializationContext.ForceNonTerminal = !isLast;

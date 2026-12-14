@@ -1,3 +1,4 @@
+using System;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -15,7 +16,15 @@ internal enum TurnStatus
     Dead,
 }
 
-internal readonly record struct CardBrief(string CardId, string Title, int Cost, bool Playable, bool Upgraded, CardModel? ModelRef);
+internal readonly record struct CardBrief(
+    string CardId,
+    string Title,
+    int Cost,
+    string CostText,
+    string Description,
+    bool Playable,
+    bool Upgraded,
+    CardModel? ModelRef);
 
 internal sealed class SlotSnapshot
 {
@@ -57,7 +66,10 @@ internal sealed class PartySnapshot
 
     public int ActiveCount;
 
-    public void Rebuild(CombatState? combatState)
+    /// <summary>
+    /// 重建 4 槽位战斗快照；仅在需要展示卡牌明细时才清洗牌面描述以减少热路径开销。
+    /// </summary>
+    public void Rebuild(CombatState? combatState, bool includeCardDetails = false, bool includeHandCards = true, bool skipCurrentSlotHand = false)
     {
         int count = SoloSession.PlayerCount;
         if (count > SlotTheme.MaxSlots)
@@ -103,20 +115,44 @@ internal sealed class PartySnapshot
                 snap.DiscardCount = pcs.DiscardPile.Cards.Count;
                 snap.ExhaustCount = pcs.ExhaustPile.Cards.Count;
 
-                int copyLen = pcs.Hand.Cards.Count < SlotSnapshot.MaxHandPreview
-                    ? pcs.Hand.Cards.Count
-                    : SlotSnapshot.MaxHandPreview;
-                snap.HandLength = copyLen;
-                for (int c = 0; c < copyLen; c++)
+                if (includeHandCards && (!skipCurrentSlotHand || !snap.IsCurrent))
                 {
-                    CardModel card = pcs.Hand.Cards[c];
-                    snap.Hand[c] = new CardBrief(
-                        card.Id.Entry,
-                        card.Title,
-                        card.EnergyCost.GetResolved(),
-                        card.CanPlay(),
-                        card.IsUpgraded,
-                        card);
+                    int copyLen = pcs.Hand.Cards.Count < SlotSnapshot.MaxHandPreview
+                        ? pcs.Hand.Cards.Count
+                        : SlotSnapshot.MaxHandPreview;
+                    snap.HandLength = copyLen;
+                    for (int c = 0; c < copyLen; c++)
+                    {
+                        CardModel card = pcs.Hand.Cards[c];
+                        bool costsX = card.EnergyCost.CostsX;
+                        int canonical = card.EnergyCost.Canonical;
+                        int resolvedEnergy = costsX || canonical < 0
+                            ? 0
+                            : Math.Max(0, card.EnergyCost.GetWithModifiers(CostModifiers.All));
+
+                        string costText = CardTextFormatter.FormatCostText(
+                            costsX,
+                            canonical,
+                            resolvedEnergy,
+                            card.HasStarCostX,
+                            card.CurrentStarCost,
+                            card.GetStarCostWithModifiers());
+
+                        string description = includeCardDetails
+                            ? ReadCleanDescription(card)
+                            : string.Empty;
+
+                        // CardModel.Title 自身已包含 +/+N 升级后缀，此处原样保留不再追加
+                        snap.Hand[c] = new CardBrief(
+                            card.Id.Entry,
+                            card.Title ?? card.Id.Entry,
+                            resolvedEnergy,
+                            costText,
+                            description,
+                            card.CanPlay(),
+                            card.IsUpgraded,
+                            card);
+                    }
                 }
             }
             else
@@ -156,6 +192,23 @@ internal sealed class PartySnapshot
             {
                 snap.Status = TurnStatus.Pending;
             }
+        }
+    }
+
+    public static string ReadCleanDescription(CardModel? card)
+    {
+        if (card == null)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return CardTextFormatter.StripBbCode(card.GetDescriptionForPile(PileType.Hand));
+        }
+        catch
+        {
+            return string.Empty;
         }
     }
 }

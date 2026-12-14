@@ -1,11 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Events;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using MegaCrit.Sts2.Core.Runs;
@@ -29,6 +33,9 @@ internal sealed class RunSynchronizersRebindAdapter : IRebindAdapter
     private static readonly AccessTools.FieldRef<TreasureRoomRelicSynchronizer, ulong>? TreasureLocalId =
         ReflectionCache.GetFieldRef<TreasureRoomRelicSynchronizer, ulong>("_localPlayerId");
 
+    private static readonly AccessTools.FieldRef<TreasureRoomRelicSynchronizer, TreasureRoomRelicSynchronizer.PlayerVote?>? TreasurePredictedVote =
+        ReflectionCache.GetFieldRef<TreasureRoomRelicSynchronizer, TreasureRoomRelicSynchronizer.PlayerVote?>("_predictedVote");
+
     private static readonly AccessTools.FieldRef<RewardSynchronizer, ulong>? RewardLocalId =
         ReflectionCache.GetFieldRef<RewardSynchronizer, ulong>("_localPlayerId");
 
@@ -42,6 +49,7 @@ internal sealed class RunSynchronizersRebindAdapter : IRebindAdapter
         ReflectionCache.GetFieldRef<OneOffSynchronizer, ulong>("_localPlayerId");
 
     public string Key => "RunSynchronizers";
+    public bool RebindDuringSilentScope => true;
 
     public bool TryRebind(ulong targetNetId)
     {
@@ -53,7 +61,15 @@ internal sealed class RunSynchronizersRebindAdapter : IRebindAdapter
 
         if (EventLocalId != null && rm.EventSynchronizer != null) EventLocalId(rm.EventSynchronizer) = targetNetId;
         if (RestSiteLocalId != null && rm.RestSiteSynchronizer != null) RestSiteLocalId(rm.RestSiteSynchronizer) = targetNetId;
-        if (TreasureLocalId != null && rm.TreasureRoomRelicSynchronizer != null) TreasureLocalId(rm.TreasureRoomRelicSynchronizer) = targetNetId;
+        if (TreasureLocalId != null && rm.TreasureRoomRelicSynchronizer != null)
+        {
+            TreasureLocalId(rm.TreasureRoomRelicSynchronizer) = targetNetId;
+            // 清除上一槽位的客户端预测票，防止切到下一槽位时 GetPlayerVote 误把上一槽位的投票显示在新角色头上
+            if (TreasurePredictedVote != null)
+            {
+                TreasurePredictedVote(rm.TreasureRoomRelicSynchronizer) = null;
+            }
+        }
         if (RewardLocalId != null && rm.RewardSynchronizer != null) RewardLocalId(rm.RewardSynchronizer) = targetNetId;
         if (RewardsSetLocalId != null && rm.RewardsSetSynchronizer != null) RewardsSetLocalId(rm.RewardsSetSynchronizer) = targetNetId;
         if (FlavorLocalId != null && rm.FlavorSynchronizer != null) FlavorLocalId(rm.FlavorSynchronizer) = targetNetId;
@@ -71,6 +87,15 @@ internal sealed class EventRoomRebindAdapter : IRebindAdapter
 {
     private static readonly AccessTools.FieldRef<NEventRoom, EventModel>? EventFieldRef =
         ReflectionCache.GetFieldRef<NEventRoom, EventModel>("_event");
+
+    private static readonly AccessTools.FieldRef<NEventLayout, EventModel>? LayoutEventFieldRef =
+        ReflectionCache.GetFieldRef<NEventLayout, EventModel>("_event");
+
+    private static readonly AccessTools.FieldRef<NEventRoom, List<EventOption>>? ConnectedOptionsRef =
+        ReflectionCache.GetFieldRef<NEventRoom, List<EventOption>>("_connectedOptions");
+
+    private static readonly MethodInfo? BeforeOptionChosenMethod =
+        ReflectionCache.GetMethod(typeof(NEventRoom), "BeforeOptionChosen", new[] { typeof(EventOption) });
 
     private static readonly MethodInfo? SetOptionsMethod =
         ReflectionCache.GetMethod(typeof(NEventRoom), "SetOptions", new[] { typeof(EventModel) });
@@ -152,21 +177,7 @@ internal sealed class EventRoomRebindAdapter : IRebindAdapter
         }
 
         EventSynchronizer? sync = RunManager.Instance?.EventSynchronizer;
-        if (sync == null || sync.Events.Count == 0)
-        {
-            return false;
-        }
-
-        EventModel? targetEvent = null;
-        foreach (EventModel ev in sync.Events)
-        {
-            if (ev.Owner != null && ev.Owner.NetId == targetNetId)
-            {
-                targetEvent = ev;
-                break;
-            }
-        }
-
+        EventModel? targetEvent = Patches.Event.EventSyncCompat.TryGetEventForNetId(sync, targetNetId);
         if (targetEvent == null)
         {
             return false;
@@ -189,6 +200,7 @@ internal sealed class EventRoomRebindAdapter : IRebindAdapter
             if (_enteringCombatDelegate != null) prevEvent.EnteringEventCombat -= _enteringCombatDelegate;
         }
 
+        bool sameEventKind = prevEvent != null && prevEvent.Id == targetEvent.Id;
         EventFieldRef(room) = targetEvent;
         AttachEventHandlers(targetEvent);
 
@@ -201,7 +213,29 @@ internal sealed class EventRoomRebindAdapter : IRebindAdapter
 
             try
             {
-                room.Layout.SetEvent(targetEvent);
+                // 清理旧选项上挂载的 BeforeOptionChosen 委托，避免切人重绑后重复订阅同一选项
+                if (ConnectedOptionsRef != null && BeforeOptionChosenMethod != null)
+                {
+                    List<EventOption> connected = ConnectedOptionsRef(room);
+                    var beforeChosen = (Func<EventOption, System.Threading.Tasks.Task>)Delegate.CreateDelegate(
+                        typeof(Func<EventOption, System.Threading.Tasks.Task>), room, BeforeOptionChosenMethod);
+                    foreach (EventOption opt in connected)
+                    {
+                        opt.BeforeChosen -= beforeChosen;
+                    }
+                    connected.Clear();
+                }
+
+                // 同事件切角色仅替换 Layout._event 并刷新描述与选项，避免重复 SetEvent 重载立绘和叠加 VFX
+                if (sameEventKind && LayoutEventFieldRef != null)
+                {
+                    LayoutEventFieldRef(room.Layout) = targetEvent;
+                }
+                else
+                {
+                    room.Layout.SetEvent(targetEvent);
+                }
+
                 if (RefreshEventStateMethod != null)
                 {
                     RefreshEventStateMethod.Invoke(room, new object[] { targetEvent });
@@ -231,6 +265,12 @@ internal sealed class RestSiteRoomRebindAdapter : IRebindAdapter
 {
     private static readonly MethodInfo? UpdateRestSiteOptionsMethod =
         ReflectionCache.GetMethod(typeof(NRestSiteRoom), "UpdateRestSiteOptions", Type.EmptyTypes);
+
+    private static readonly AccessTools.FieldRef<NRestSiteRoom, Control?>? ChoicesContainerRef =
+        ReflectionCache.GetFieldRef<NRestSiteRoom, Control?>("_choicesContainer");
+
+    private static readonly AccessTools.FieldRef<NRestSiteRoom, Control?>? LastFocusedRef =
+        ReflectionCache.GetFieldRef<NRestSiteRoom, Control?>("_lastFocused");
 
     private NRestSiteRoom? _restSiteRoom;
 
@@ -263,6 +303,23 @@ internal sealed class RestSiteRoomRebindAdapter : IRebindAdapter
 
             try
             {
+                // 先移除上一角色待 QueueFree 的旧按钮并清空焦点缓存，防止同一帧 EnableOptions 触发旧按钮悬停导致 -1 越界
+                if (LastFocusedRef != null)
+                {
+                    LastFocusedRef(room) = null;
+                }
+
+                Control? choices = ChoicesContainerRef != null ? ChoicesContainerRef(room) : null;
+                if (choices != null)
+                {
+                    for (int i = choices.GetChildCount() - 1; i >= 0; i--)
+                    {
+                        Node child = choices.GetChild(i);
+                        choices.RemoveChild(child);
+                        child.QueueFree();
+                    }
+                }
+
                 UpdateRestSiteOptionsMethod.Invoke(room, null);
                 SequenceToken token = SequenceCoordinator.ActiveToken;
                 SlotInfo? slot = SoloSession.Slots.ByNetId(targetNetId);
@@ -313,8 +370,14 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
     private static readonly AccessTools.FieldRef<NMerchantCardRemoval, bool>? RemovalUnavailableRef =
         ReflectionCache.GetFieldRef<NMerchantCardRemoval, bool>("_isUnavailable");
 
-    private static readonly AccessTools.FieldRef<NMerchantSlot, Control>? SlotHitboxRef =
-        ReflectionCache.GetFieldRef<NMerchantSlot, Control>("_hitbox");
+    private static readonly AccessTools.FieldRef<NMerchantCardRemoval, AnimationPlayer?>? RemovalAnimatorRef =
+        ReflectionCache.GetFieldRef<NMerchantCardRemoval, AnimationPlayer?>("_animator");
+
+    private static readonly AccessTools.FieldRef<NMerchantCard, NCard?>? MerchantCardNodeRef =
+        ReflectionCache.GetFieldRef<NMerchantCard, NCard?>("_cardNode");
+
+    private static readonly AccessTools.FieldRef<NMerchantCard, Control?>? MerchantCardHolderRef =
+        ReflectionCache.GetFieldRef<NMerchantCard, Control?>("_cardHolder");
 
     private static readonly MethodInfo? InventorySetter =
         AccessTools.PropertySetter(typeof(NMerchantInventory), "Inventory");
@@ -358,18 +421,34 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
     private static readonly MethodInfo? RemovalOnSuccessMethod =
         ReflectionCache.GetMethod(typeof(NMerchantCardRemoval), "OnSuccessfulPurchase", new[] { typeof(PurchaseStatus), typeof(MerchantEntry) });
 
+    private readonly Dictionary<CardModel, NCard> _shopCardCache = new();
     private NMerchantInventory? _merchantInventory;
 
     public string Key => "MerchantInventory";
 
     public void Bind(NMerchantInventory inventory)
     {
+        ClearShopCardCache();
         _merchantInventory = inventory;
     }
 
     public void Clear()
     {
+        ClearShopCardCache();
         _merchantInventory = null;
+    }
+
+    private void ClearShopCardCache()
+    {
+        foreach (NCard card in _shopCardCache.Values)
+        {
+            if (GodotObject.IsInstanceValid(card) && !card.IsInsideTree())
+            {
+                card.QueueFree();
+            }
+        }
+
+        _shopCardCache.Clear();
     }
 
     public bool TryRebind(ulong targetNetId)
@@ -528,19 +607,77 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
 
     private static void RestoreSlotInteractivity(NMerchantSlot slot, bool isStocked)
     {
+        if (slot.Hitbox != null && GodotObject.IsInstanceValid(slot.Hitbox))
+        {
+            slot.Hitbox.MouseFilter = isStocked ? Control.MouseFilterEnum.Stop : Control.MouseFilterEnum.Ignore;
+        }
+
         slot.Visible = isStocked;
         slot.MouseFilter = isStocked ? Control.MouseFilterEnum.Stop : Control.MouseFilterEnum.Ignore;
         slot.FocusMode = isStocked ? Control.FocusModeEnum.All : Control.FocusModeEnum.None;
     }
 
-    private static void RebindCardSlot(NMerchantCard slot, MerchantCardEntry nextEntry)
+    private static void RebindGoldChanged(
+        NMerchantSlot slot,
+        Player? oldPlayer,
+        Player nextPlayer,
+        MethodInfo? updateVisualMethod)
+    {
+        if (updateVisualMethod == null || ReferenceEquals(oldPlayer, nextPlayer))
+        {
+            return;
+        }
+
+        Action updateDel = (Action)Delegate.CreateDelegate(typeof(Action), slot, updateVisualMethod);
+        if (oldPlayer != null)
+        {
+            oldPlayer.GoldChanged -= updateDel;
+        }
+
+        nextPlayer.GoldChanged += updateDel;
+    }
+
+    private void RebindCardSlot(NMerchantCard slot, MerchantCardEntry nextEntry)
     {
         if (ReferenceEquals(slot.Entry, nextEntry))
         {
             return;
         }
 
-        DetachEntryEvents(slot, slot.Entry, CardUpdateVisualMethod, CardOnSuccessMethod);
+        MerchantEntry? oldEntry = slot.Entry;
+        DetachEntryEvents(slot, oldEntry, CardUpdateVisualMethod, CardOnSuccessMethod);
+        RebindGoldChanged(slot, oldEntry?.Player, nextEntry.Player, CardUpdateVisualMethod);
+
+        // 复用商店卡 NCard 节点，切买家时跳过 7 张卡的 PackedScene 销毁重建
+        if (MerchantCardNodeRef != null && MerchantCardHolderRef != null)
+        {
+            Control? cardHolder = MerchantCardHolderRef(slot);
+            NCard? oldCard = MerchantCardNodeRef(slot);
+            if (oldCard != null && GodotObject.IsInstanceValid(oldCard))
+            {
+                oldCard.GetParent()?.RemoveChild(oldCard);
+                if (oldCard.Model != null && !_shopCardCache.ContainsKey(oldCard.Model))
+                {
+                    _shopCardCache[oldCard.Model] = oldCard;
+                }
+                else
+                {
+                    oldCard.QueueFree();
+                }
+
+                MerchantCardNodeRef(slot) = null;
+            }
+
+            CardModel? nextModel = nextEntry.CreationResult?.Card;
+            if (nextModel != null && cardHolder != null && GodotObject.IsInstanceValid(cardHolder)
+                && _shopCardCache.Remove(nextModel, out NCard? cachedCard) && GodotObject.IsInstanceValid(cachedCard))
+            {
+                cachedCard.GetParent()?.RemoveChild(cachedCard);
+                cardHolder.AddChild(cachedCard);
+                MerchantCardNodeRef(slot) = cachedCard;
+            }
+        }
+
         RestoreSlotInteractivity(slot, nextEntry.CreationResult != null);
         slot.FillSlot(nextEntry);
     }
@@ -552,7 +689,9 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
             return;
         }
 
-        DetachEntryEvents(slot, slot.Entry, RelicUpdateVisualMethod, RelicOnSuccessMethod);
+        MerchantEntry? oldEntry = slot.Entry;
+        DetachEntryEvents(slot, oldEntry, RelicUpdateVisualMethod, RelicOnSuccessMethod);
+        RebindGoldChanged(slot, oldEntry?.Player, nextEntry.Player, RelicUpdateVisualMethod);
         RestoreSlotInteractivity(slot, nextEntry.Model != null);
         slot.FillSlot(nextEntry);
     }
@@ -564,7 +703,9 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
             return;
         }
 
-        DetachEntryEvents(slot, slot.Entry, PotionUpdateVisualMethod, PotionOnSuccessMethod);
+        MerchantEntry? oldEntry = slot.Entry;
+        DetachEntryEvents(slot, oldEntry, PotionUpdateVisualMethod, PotionOnSuccessMethod);
+        RebindGoldChanged(slot, oldEntry?.Player, nextEntry.Player, PotionUpdateVisualMethod);
         RestoreSlotInteractivity(slot, nextEntry.Model != null);
         slot.FillSlot(nextEntry);
     }
@@ -576,7 +717,9 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
             return;
         }
 
-        DetachEntryEvents(slot, slot.Entry, RemovalUpdateVisualMethod, RemovalOnSuccessMethod);
+        MerchantEntry? oldEntry = slot.Entry;
+        DetachEntryEvents(slot, oldEntry, RemovalUpdateVisualMethod, RemovalOnSuccessMethod);
+        RebindGoldChanged(slot, oldEntry?.Player, nextEntry.Player, RemovalUpdateVisualMethod);
         if (!nextEntry.Used)
         {
             if (RemovalUnavailableRef != null)
@@ -584,17 +727,34 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
                 RemovalUnavailableRef(slot) = false;
             }
 
-            Control? hitbox = SlotHitboxRef?.Invoke(slot);
-            if (hitbox != null && GodotObject.IsInstanceValid(hitbox))
-            {
-                hitbox.MouseFilter = Control.MouseFilterEnum.Stop;
-            }
-
-            slot.Visible = true;
-            slot.MouseFilter = Control.MouseFilterEnum.Stop;
-            slot.FocusMode = Control.FocusModeEnum.All;
+            // 还原已售罄动画并重新启用公共 Hitbox 的鼠标命中，否则切到其他角色仍无法点击删牌
+            ResetRemovalAnimator(slot);
+            RestoreSlotInteractivity(slot, isStocked: true);
         }
 
         slot.FillSlot(nextEntry);
+    }
+
+    private static void ResetRemovalAnimator(NMerchantCardRemoval slot)
+    {
+        AnimationPlayer? animator = RemovalAnimatorRef?.Invoke(slot);
+        if (animator == null || !GodotObject.IsInstanceValid(animator))
+        {
+            return;
+        }
+
+        animator.Stop();
+        if (animator.HasAnimation("RESET"))
+        {
+            animator.Play("RESET");
+            animator.Advance(0.0);
+            animator.Stop();
+        }
+        else if (animator.HasAnimation("Used"))
+        {
+            animator.AssignedAnimation = "Used";
+            animator.Seek(0.0, true);
+            animator.Stop();
+        }
     }
 }

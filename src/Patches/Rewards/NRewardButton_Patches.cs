@@ -37,8 +37,10 @@ internal static class NRewardButton__Ready_Patch
             return;
         }
 
-        string tag = $"[color={slot.Color.Hex}][{slot.Badge}][/color] ";
-        if (!label.Text.StartsWith(tag))
+        // 使用原版 MegaRichTextLabel 方括号转义标签 [lb]/[rb]，避免将 [P2] 误解析为未闭合的 BBCode 标签
+        string badgeToken = $"[lb]{slot.Badge}[rb]";
+        string tag = $"[color={slot.Color.Hex}]{badgeToken}[/color] ";
+        if (!label.Text.Contains(badgeToken, System.StringComparison.Ordinal))
         {
             label.Text = tag + label.Text;
         }

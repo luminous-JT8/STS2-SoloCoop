@@ -175,7 +175,10 @@ internal sealed class HotkeyBindingsConfig
 
 internal sealed class UiConfig
 {
-    public bool ShowPartyHud { get; set; } = true;
+    /// <summary>
+    /// 默认关闭右上角自制战术卡片条，优先采用已完整扶正的原版左侧多人队友状态栏（NMultiplayerPlayerStateContainer）。
+    /// </summary>
+    public bool ShowPartyHud { get; set; } = false;
     public bool ShowGhostHands { get; set; } = false;
     public float PartyHudScale { get; set; } = 1.0f;
     public float GhostHandsOffsetX { get; set; } = 0f;
@@ -184,7 +187,7 @@ internal sealed class UiConfig
 
 internal sealed class SoloConfigData
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public int DesiredPlayerCount { get; set; } = 2;
@@ -226,6 +229,13 @@ internal sealed class SoloConfigData
             }
         }
 
+        Ui ??= new UiConfig();
+        if (SchemaVersion < 3)
+        {
+            // v3 起原版左侧多人队友栏已具备实时战斗数值与左键切视角能力，自动收起冗余右上角自制 HUD
+            Ui.ShowPartyHud = false;
+        }
+
         if (SchemaVersion < CurrentSchemaVersion)
         {
             SchemaVersion = CurrentSchemaVersion;
@@ -242,7 +252,6 @@ internal sealed class SoloConfigData
 
         Hotkeys.Normalize();
 
-        Ui ??= new UiConfig();
         if (Ui.PartyHudScale < 0.5f || Ui.PartyHudScale > 2.0f)
         {
             Ui.PartyHudScale = 1.0f;

@@ -82,4 +82,38 @@ public sealed class PatchAuditTests
             SoloLog.SetSink(null);
         }
     }
+
+    [Fact]
+    public void AllRegisteredTargets_ResolveAgainstInstalledSts2Assembly()
+    {
+        const string gameManagedDir = @"D:\Steam\steamapps\common\Slay the Spire 2\data_sts2_windows_x86_64";
+        string sts2Path = System.IO.Path.Combine(gameManagedDir, "sts2.dll");
+        if (!System.IO.File.Exists(sts2Path))
+        {
+            return;
+        }
+
+        ResolveEventHandler handler = (_, args) =>
+        {
+            string simpleName = new AssemblyName(args.Name).Name ?? string.Empty;
+            string candidate = System.IO.Path.Combine(gameManagedDir, simpleName + ".dll");
+            return System.IO.File.Exists(candidate) ? Assembly.LoadFrom(candidate) : null;
+        };
+
+        AppDomain.CurrentDomain.AssemblyResolve += handler;
+        SoloLog.SetSink(_ => { });
+        try
+        {
+            _ = Assembly.LoadFrom(sts2Path);
+            AuditReport report = PatchAudit.Run(PatchTargets.All, new HarmonyMemberResolver(), new SoloConfigData());
+
+            Assert.True(report.CriticalOk, $"Missing critical targets: {string.Join(", ", report.MissingKeys)}");
+            Assert.Empty(report.MissingKeys);
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.AssemblyResolve -= handler;
+            SoloLog.SetSink(null);
+        }
+    }
 }
