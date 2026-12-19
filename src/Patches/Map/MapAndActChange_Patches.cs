@@ -54,7 +54,12 @@ internal static class MapSelectionSynchronizer_BeforeMove_Patch
         }
 
         SequenceCoordinator.Abort("map-room-transition");
-        ControlAuthority.SwitchToFirstAliveSlot(SwitchReason.Restore);
+        // 静默补票期间或旧房间尚未退出时不在此处提前重绑旧房间 UI；
+        // 实际的槽位重置由 GameSessionBridge.OnRoomExited 在旧房间清理完毕后零开销完成。
+        if (!ControlAuthority.IsSilent && MegaCrit.Sts2.Core.Runs.RunManager.Instance?.DebugOnlyGetState()?.CurrentRoom == null)
+        {
+            ControlAuthority.SwitchToFirstAliveSlot(SwitchReason.Restore);
+        }
     }
 }
 

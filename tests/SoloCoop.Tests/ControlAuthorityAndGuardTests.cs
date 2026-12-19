@@ -243,4 +243,60 @@ public sealed class ControlAuthorityAndGuardTests
             SoloLog.SetSink(null);
         }
     }
+
+    [Fact]
+    public void CardSelectionGuard_AllowsManualSwitch_BlocksAutoTurnSwitch_AndRespectsUserPerspective()
+    {
+        SoloLog.SetSink(_ => { });
+        try
+        {
+            FakeNetHandle net = new();
+            FakeContextAdapter ctx = new();
+            SynchronizerRegistry.Clear();
+
+            SoloSession.BeginFromSave(new ulong[] { 100UL, 101UL }, SoloMode.Standard);
+            SoloSession.AttachNetService(net);
+            SoloSession.AttachPlayers(new IPlayerView[]
+            {
+                new FakePlayer(100UL, "FOOL", true),
+                new FakePlayer(101UL, "SILENT", true),
+            });
+            ControlAuthority.SetContextAdapter(ctx);
+            ControlAuthority.InitializeToFirstSlot();
+
+            // P2 回合初触发烘焙手套/赌徒筹码/工具箱选牌：自动前置到 P2
+            ControlAuthority.PushForeground(2, SwitchReason.ChooserForeground, ForegroundSource.HandSelection);
+            Assert.Equal(2, ControlAuthority.CurrentSlot!.Index);
+
+            bool selecting = true;
+            SwitchGuard.RegisterLiveProbe(SwitchGuard.CardSelectOpen, () => selecting);
+
+            // 自动回合推进不得抢走正在选牌的 P2 视角
+            Assert.Equal(SwitchResult.Deferred, ControlAuthority.RequestSwitch(1, SwitchReason.AutoAfterEndTurn));
+            Assert.Equal(2, ControlAuthority.CurrentSlot!.Index);
+
+            // 玩家主动点击队伍面板或按快捷键查看队友 P1 手牌/遗物时应立即放行，并清理过期自动挂起
+            Assert.Equal(SwitchResult.Switched, ControlAuthority.RequestSwitch(1, SwitchReason.HudClick));
+            Assert.Equal(1, ControlAuthority.CurrentSlot!.Index);
+            Assert.False(SwitchGuard.HasPendingSwitch);
+
+            // 玩家切回 P2 完成选牌后，PopForeground 正常恢复到初始主控槽位 P1
+            Assert.Equal(SwitchResult.Switched, ControlAuthority.RequestSwitch(2, SwitchReason.Hotkey));
+            selecting = false;
+            ControlAuthority.PopForeground(ForegroundSource.HandSelection);
+            Assert.Equal(1, ControlAuthority.CurrentSlot!.Index);
+
+            // 强模态弹窗（如商店删牌）期间仍拦截手动切换
+            SwitchGuard.NotifyFlowBlock(SwitchGuard.OverlayHardModal, true);
+            Assert.Equal(SwitchResult.Deferred, ControlAuthority.RequestSwitch(2, SwitchReason.Hotkey));
+            Assert.Equal(1, ControlAuthority.CurrentSlot!.Index);
+        }
+        finally
+        {
+            SwitchGuard.ClearLiveProbes();
+            ControlAuthority.Reset();
+            SoloSession.End();
+            SoloLog.SetSink(null);
+        }
+    }
 }

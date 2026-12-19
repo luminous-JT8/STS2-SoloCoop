@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.1.2 (2026-12-19) — 回合初选牌跨视角与全面性能优化
+
+### Bug 修复
+- **支持回合初选牌效果期间自由切换视角并无损恢复**（`SEL-02`、`ACT-01`、`HandSelectionBridge`）：
+  - 当烘焙手套、赌徒筹码、工具箱或放电异虾注能选牌卡等效果在回合开始触发时，允许手动切换至其他角色查看手牌/牌堆/遗物/药水，切回选牌拥有者时自动恢复选牌界面与已选状态；
+  - 串行化多角色同帧触发的 `GenericHookGameAction`，避免并发选牌覆盖单例手牌选牌任务；
+  - `Hook.BeforeSideTurnStart` 提前切换后，`OnTurnStarted` 不再二次抢夺正在选牌角色的视角。
+- **修复选遗物单边加锁未释放与共享事件回切阵亡视角**（`SEL-05`、`EVT-01C`）：
+  - 移除 `RelicSelectCmd.ShouldSelectLocalRelic` 中残留的单边 `CardSelectOpen` 手动锁，统一由覆盖层实时探针守卫；
+  - 共享事件串行结算完毕后若原主控角色已阵亡，自动回退至首位存活槽位。
+
+### 性能优化
+- **大幅消除进房黑屏与卡顿峰值**：在单机回环模式下关闭冗余的 `CombatStateSynchronizer`、`ChecksumTracker` 与 `CombatReplayWriter`，并完善房间退出清理（`RoomExited`）与 `MAP-04` 过渡守卫。
+- **降低切角色与战斗主线程开销**：将 `TopBar` 遗物/药水栏、`CombatUi` 结束回合按钮与 `ACT-01` 队列检查的高频反射调用改为缓存强类型委托，并复用 `_relicModelPool` 与 `_existingHandChildren` 等临时集合，显著减少 GC 分配。
+
 ## v1.1.1 (2026-12-15) — 战后奖励读档黑屏与商店退房黑屏热修
 
 ### Bug 修复

@@ -53,7 +53,7 @@ internal static class GhostCardTakeover
     private static void TrySelectCardInHand(CardModel? cardModel, string cardId)
     {
         NPlayerHand? hand = GameSessionBridge.CombatUiAdapter.ActiveHand;
-        if (hand == null || !GodotObject.IsInstanceValid(hand) || hand.InCardPlay || hand.IsInCardSelection)
+        if (hand == null || !GodotObject.IsInstanceValid(hand) || hand.InCardPlay || HandSelectionBridge.HasPendingSelection(hand))
         {
             return;
         }

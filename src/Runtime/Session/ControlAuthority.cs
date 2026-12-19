@@ -110,7 +110,7 @@ internal enum ForegroundSource
 
 internal static class ControlAuthority
 {
-    private readonly record struct ForegroundEntry(int RestoreSlot, ForegroundSource Source);
+    private readonly record struct ForegroundEntry(int RestoreSlot, int ChooserSlot, ForegroundSource Source);
 
     private sealed class SilentScopeLease : IDisposable
     {
@@ -138,6 +138,7 @@ internal static class ControlAuthority
     public static SlotInfo? CurrentSlot { get; private set; }
     public static ulong CurrentNetId => CurrentSlot?.NetId ?? 0UL;
     public static bool IsSilent => _silentDepth > 0;
+    public static bool HasForeground => ForegroundStack.Count > 0;
 
     public static event Action<SlotInfo?, SlotInfo, SwitchReason>? ControlChanged;
 
@@ -213,13 +214,18 @@ internal static class ControlAuthority
         bool bypassGuard = reason is SwitchReason.ForceAlign or SwitchReason.ChooserForeground or SwitchReason.Restore;
         if (!bypassGuard && !IsSilent)
         {
-            GuardState guard = SwitchGuard.Evaluate();
+            GuardState guard = SwitchGuard.EvaluateFor(reason);
             if (!guard.CanSwitch)
             {
                 SwitchGuard.DeferSwitch(slotIndex, reason);
                 SoloLog.Event("switch-deferred", $"slot={slotIndex} reason={reason} signals={guard.ActiveSignals}");
                 return SwitchResult.Deferred;
             }
+        }
+
+        if (SwitchGuard.IsManualReason(reason))
+        {
+            SwitchGuard.ClearPending();
         }
 
         // Step 4-6: Update sender, LocalContext, and synchronizers in fixed order
@@ -332,7 +338,7 @@ internal static class ControlAuthority
         }
 
         int prevSlot = CurrentSlot?.Index ?? 1;
-        ForegroundStack.Push(new ForegroundEntry(prevSlot, source));
+        ForegroundStack.Push(new ForegroundEntry(prevSlot, slotIndex, source));
         SoloLog.Event("chooser-foreground", $"prev={prevSlot} target={slotIndex} source={source}");
         RequestSwitch(slotIndex, reason);
     }
@@ -351,6 +357,13 @@ internal static class ControlAuthority
         }
 
         ForegroundStack.Pop();
+        // 若玩家在选牌期间已手动切到了其他队友视角，尊重玩家选择，不强行跳回旧槽位
+        if (CurrentSlot != null && CurrentSlot.Index != top.ChooserSlot && top.ChooserSlot > 0)
+        {
+            SoloLog.Event("chooser-restore-kept", $"kept={CurrentSlot.Index} chooser={top.ChooserSlot} source={source}");
+            return;
+        }
+
         SoloLog.Event("chooser-restore", $"restore={top.RestoreSlot} source={source}");
         RequestSwitch(top.RestoreSlot, SwitchReason.Restore);
     }

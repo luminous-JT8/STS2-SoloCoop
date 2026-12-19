@@ -40,7 +40,8 @@ internal static class RelicSelectCmd_ShouldSelectLocalRelic_Patch
             ControlAuthority.PushForeground(slot.Index, SwitchReason.ChooserForeground);
         }
 
-        SwitchGuard.NotifyFlowBlock(SwitchGuard.CardSelectOpen, true);
+        // 不在此处手动置位 CardSelectOpen：选遗物走 NOverlayStack 覆盖层或异步流程，
+        // 单边置位且无配对解除会导致选完遗物后仍被锁住 4 秒超时；统一由覆盖层实时探针守卫。
         __result = RunManager.Instance?.NetService?.Type != NetGameType.Replay;
         return false;
     }

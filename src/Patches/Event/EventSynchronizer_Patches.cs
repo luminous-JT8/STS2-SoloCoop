@@ -245,9 +245,17 @@ internal static class EventSynchronizer_ChooseOptionForSharedEvent_Patch
             }
         }
 
-        if (origin != null && SoloSession.IsActive)
+        if (SoloSession.IsActive)
         {
-            ControlAuthority.RequestSwitch(origin.Index, SwitchReason.SequenceAdvance);
+            // 若原主控槽位在事件结算期间阵亡，则回退切换至首位存活槽位
+            if (origin != null && origin.IsAlive)
+            {
+                ControlAuthority.RequestSwitch(origin.Index, SwitchReason.SequenceAdvance);
+            }
+            else
+            {
+                ControlAuthority.SwitchToFirstAliveSlot(SwitchReason.SequenceAdvance);
+            }
         }
     }
 }

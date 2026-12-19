@@ -64,17 +64,25 @@ internal sealed class TopBarRebindAdapter : IRebindAdapter
     private static readonly AccessTools.FieldRef<NRelicInventory, Player?>? RelicPlayerRef =
         ReflectionCache.GetFieldRef<NRelicInventory, Player?>("_player");
 
-    private static readonly MethodInfo? RelicDisconnectMethod =
-        ReflectionCache.GetMethod(typeof(NRelicInventory), "DisconnectPlayerEvents", Type.EmptyTypes);
+    private static readonly Action<NRelicInventory>? RelicDisconnectAction =
+        ReflectionCache.GetMethod(typeof(NRelicInventory), "DisconnectPlayerEvents", Type.EmptyTypes) is MethodInfo mi1
+            ? (Action<NRelicInventory>)Delegate.CreateDelegate(typeof(Action<NRelicInventory>), mi1)
+            : null;
 
-    private static readonly MethodInfo? RelicConnectMethod =
-        ReflectionCache.GetMethod(typeof(NRelicInventory), "ConnectPlayerEvents", Type.EmptyTypes);
+    private static readonly Action<NRelicInventory>? RelicConnectAction =
+        ReflectionCache.GetMethod(typeof(NRelicInventory), "ConnectPlayerEvents", Type.EmptyTypes) is MethodInfo mi2
+            ? (Action<NRelicInventory>)Delegate.CreateDelegate(typeof(Action<NRelicInventory>), mi2)
+            : null;
 
-    private static readonly MethodInfo? RelicAddMethod =
-        ReflectionCache.GetMethod(typeof(NRelicInventory), "Add", new[] { typeof(RelicModel), typeof(bool), typeof(int) });
+    private static readonly Action<NRelicInventory, RelicModel, bool, int>? RelicAddAction =
+        ReflectionCache.GetMethod(typeof(NRelicInventory), "Add", new[] { typeof(RelicModel), typeof(bool), typeof(int) }) is MethodInfo mi3
+            ? (Action<NRelicInventory, RelicModel, bool, int>)Delegate.CreateDelegate(typeof(Action<NRelicInventory, RelicModel, bool, int>), mi3)
+            : null;
 
-    private static readonly MethodInfo? RelicUpdateNavMethod =
-        ReflectionCache.GetMethod(typeof(NRelicInventory), "UpdateNavigationAfterOneFrame", Type.EmptyTypes);
+    private static readonly Action<NRelicInventory>? RelicUpdateNavAction =
+        ReflectionCache.GetMethod(typeof(NRelicInventory), "UpdateNavigationAfterOneFrame", Type.EmptyTypes) is MethodInfo mi4
+            ? (Action<NRelicInventory>)Delegate.CreateDelegate(typeof(Action<NRelicInventory>), mi4)
+            : null;
 
     private static readonly AccessTools.FieldRef<NPotionContainer, List<NPotionHolder>>? PotionHoldersListRef =
         ReflectionCache.GetFieldRef<NPotionContainer, List<NPotionHolder>>("_holders");
@@ -88,14 +96,20 @@ internal sealed class TopBarRebindAdapter : IRebindAdapter
     private static readonly AccessTools.FieldRef<NPotionContainer, Control?>? PotionHoldersParentRef =
         ReflectionCache.GetFieldRef<NPotionContainer, Control?>("_potionHolders");
 
-    private static readonly MethodInfo? PotionDisconnectMethod =
-        ReflectionCache.GetMethod(typeof(NPotionContainer), "DisconnectPlayerEvents", Type.EmptyTypes);
+    private static readonly Action<NPotionContainer>? PotionDisconnectAction =
+        ReflectionCache.GetMethod(typeof(NPotionContainer), "DisconnectPlayerEvents", Type.EmptyTypes) is MethodInfo mi5
+            ? (Action<NPotionContainer>)Delegate.CreateDelegate(typeof(Action<NPotionContainer>), mi5)
+            : null;
 
-    private static readonly MethodInfo? PotionConnectMethod =
-        ReflectionCache.GetMethod(typeof(NPotionContainer), "ConnectPlayerEvents", Type.EmptyTypes);
+    private static readonly Action<NPotionContainer>? PotionConnectAction =
+        ReflectionCache.GetMethod(typeof(NPotionContainer), "ConnectPlayerEvents", Type.EmptyTypes) is MethodInfo mi6
+            ? (Action<NPotionContainer>)Delegate.CreateDelegate(typeof(Action<NPotionContainer>), mi6)
+            : null;
 
     private readonly Dictionary<ulong, List<NRelicInventoryHolder>> _relicCache = new();
     private readonly Dictionary<ulong, List<NPotionHolder>> _potionCache = new();
+    // 复用遗物模型复用池字典，消除每次切角色时的临时 Dictionary 分配
+    private readonly Dictionary<RelicModel, NRelicInventoryHolder> _relicModelPool = new();
     private NTopBar? _topBar;
     private IRunState? _runState;
     private ulong _lastBoundNetId;
@@ -195,8 +209,8 @@ internal sealed class TopBarRebindAdapter : IRebindAdapter
     {
         float prevBottomY = relicInv.GetBottomOfInventory().Y;
         List<NRelicInventoryHolder>? activeList = RelicNodesRef?.Invoke(relicInv);
-        if (activeList == null || RelicPlayerRef == null || RelicDisconnectMethod == null
-            || RelicConnectMethod == null || RelicAddMethod == null)
+        if (activeList == null || RelicPlayerRef == null || RelicDisconnectAction == null
+            || RelicConnectAction == null || RelicAddAction == null)
         {
             ResetRelicInventory(relicInv);
             relicInv.Initialize(concreteRun);
@@ -225,20 +239,21 @@ internal sealed class TopBarRebindAdapter : IRebindAdapter
         }
 
         activeList.Clear();
-        RelicDisconnectMethod.Invoke(relicInv, null);
+        RelicDisconnectAction(relicInv);
         RelicPlayerRef(relicInv) = nextPlayer;
-        RelicConnectMethod.Invoke(relicInv, null);
+        RelicConnectAction(relicInv);
 
-        Dictionary<RelicModel, NRelicInventoryHolder>? pooledByModel = null;
+        _relicModelPool.Clear();
+        bool hasPool = false;
         if (_relicCache.Remove(nextPlayer.NetId, out List<NRelicInventoryHolder>? cached))
         {
-            pooledByModel = new Dictionary<RelicModel, NRelicInventoryHolder>(cached.Count);
+            hasPool = true;
             for (int i = 0; i < cached.Count; i++)
             {
                 NRelicInventoryHolder h = cached[i];
-                if (GodotObject.IsInstanceValid(h) && h.Relic?.Model != null && !pooledByModel.ContainsKey(h.Relic.Model))
+                if (GodotObject.IsInstanceValid(h) && h.Relic?.Model != null && !_relicModelPool.ContainsKey(h.Relic.Model))
                 {
-                    pooledByModel[h.Relic.Model] = h;
+                    _relicModelPool[h.Relic.Model] = h;
                 }
                 else if (GodotObject.IsInstanceValid(h))
                 {
@@ -249,29 +264,31 @@ internal sealed class TopBarRebindAdapter : IRebindAdapter
 
         foreach (RelicModel relic in nextPlayer.Relics)
         {
-            if (pooledByModel != null && pooledByModel.Remove(relic, out NRelicInventoryHolder? reused))
+            if (hasPool && _relicModelPool.Remove(relic, out NRelicInventoryHolder? reused))
             {
                 activeList.Add(reused);
                 relicInv.AddChild(reused);
             }
             else
             {
-                RelicAddMethod.Invoke(relicInv, new object[] { relic, true, -1 });
+                RelicAddAction(relicInv, relic, true, -1);
             }
         }
 
-        if (pooledByModel != null)
+        if (hasPool)
         {
-            foreach (NRelicInventoryHolder stale in pooledByModel.Values)
+            foreach (NRelicInventoryHolder stale in _relicModelPool.Values)
             {
                 if (GodotObject.IsInstanceValid(stale))
                 {
                     stale.QueueFree();
                 }
             }
+
+            _relicModelPool.Clear();
         }
 
-        RelicUpdateNavMethod?.Invoke(relicInv, null);
+        RelicUpdateNavAction?.Invoke(relicInv);
         // 仅在遗物栏底部边界实际发生跨行变化时发射信号，避免每次切视角都拉起原版异步帧重排任务
         if (Mathf.Abs(relicInv.GetBottomOfInventory().Y - prevBottomY) > 0.5f)
         {
@@ -294,7 +311,7 @@ internal sealed class TopBarRebindAdapter : IRebindAdapter
         List<NPotionHolder>? activeHolders = PotionHoldersListRef?.Invoke(container);
         Control? holdersParent = PotionHoldersParentRef?.Invoke(container);
         if (activeHolders == null || holdersParent == null || !GodotObject.IsInstanceValid(holdersParent)
-            || PotionPlayerRef == null || PotionDisconnectMethod == null || PotionConnectMethod == null)
+            || PotionPlayerRef == null || PotionDisconnectAction == null || PotionConnectAction == null)
         {
             ResetPotionContainer(container);
             container.Initialize(runState);
@@ -326,9 +343,9 @@ internal sealed class TopBarRebindAdapter : IRebindAdapter
 
         if (_potionCache.Remove(nextPlayer.NetId, out List<NPotionHolder>? cached) && MatchesPotionSlots(cached, nextPlayer))
         {
-            PotionDisconnectMethod.Invoke(container, null);
+            PotionDisconnectAction(container);
             PotionPlayerRef(container) = nextPlayer;
-            PotionConnectMethod.Invoke(container, null);
+            PotionConnectAction(container);
             for (int i = 0; i < cached.Count; i++)
             {
                 activeHolders.Add(cached[i]);
@@ -473,14 +490,20 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
             : null;
     }
 
-    private static readonly MethodInfo? EndTurnPulseMethod =
-        ReflectionCache.GetMethod(typeof(NEndTurnButton), "StartOrStopPulseVfx", Type.EmptyTypes);
+    private static readonly Action<NEndTurnButton>? EndTurnPulseAction =
+        ReflectionCache.GetMethod(typeof(NEndTurnButton), "StartOrStopPulseVfx", Type.EmptyTypes) is MethodInfo pulseMi
+            ? (Action<NEndTurnButton>)Delegate.CreateDelegate(typeof(Action<NEndTurnButton>), pulseMi)
+            : null;
 
-    private static readonly MethodInfo? PlayerActionsDisabledSetter =
-        AccessTools.PropertySetter(typeof(CombatManager), "PlayerActionsDisabled");
+    private static readonly Action<CombatManager, bool>? PlayerActionsDisabledSetAction =
+        AccessTools.PropertySetter(typeof(CombatManager), "PlayerActionsDisabled") is MethodInfo padMi
+            ? (Action<CombatManager, bool>)Delegate.CreateDelegate(typeof(Action<CombatManager, bool>), padMi)
+            : null;
 
     private readonly Dictionary<ulong, NEnergyCounter> _energyCounters = new();
     private readonly Dictionary<CardModel, NCard> _handCardCache = new();
+    // 复用手牌子节点临时列表，消除每次切角色重建手牌时的 List 分配
+    private readonly List<Node> _existingHandChildren = new();
     private NCombatUi? _combatUi;
     private NPlayerHand? _boundHand;
     private ulong _lastBoundNetId;
@@ -521,18 +544,20 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
         SwitchGuard.RegisterLiveProbe(SwitchGuard.CardDrag, () =>
             _combatUi != null && GodotObject.IsInstanceValid(_combatUi) && _combatUi.Hand != null && _combatUi.Hand.InCardPlay);
         SwitchGuard.RegisterLiveProbe(SwitchGuard.CardSelectOpen, () =>
-            _combatUi != null && GodotObject.IsInstanceValid(_combatUi) && _combatUi.Hand != null && _combatUi.Hand.IsInCardSelection);
+            _combatUi != null && GodotObject.IsInstanceValid(_combatUi) && HandSelectionBridge.HasPendingSelection(_combatUi.Hand));
     }
 
     public void Clear()
     {
         UnbindHand();
+        HandSelectionBridge.Reset();
         ClearHandCardCache();
         _energyCounters.Clear();
         _lastBoundNetId = 0UL;
         _wasInHandSelection = false;
         _combatUi = null;
-        SwitchGuard.ClearLiveProbes();
+        SwitchGuard.UnregisterLiveProbe(SwitchGuard.CardDrag);
+        SwitchGuard.UnregisterLiveProbe(SwitchGuard.CardSelectOpen);
     }
 
     public void ClearHandCardCache()
@@ -566,26 +591,40 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
         }
 
         NPlayerHand? hand = ActiveHand;
-        bool inSelection = hand != null && GodotObject.IsInstanceValid(hand) && hand.IsInCardSelection;
+        bool inSelection = hand != null && GodotObject.IsInstanceValid(hand) && HandSelectionBridge.HasPendingSelection(hand);
         if (inSelection)
         {
             _wasInHandSelection = true;
             return;
         }
 
-        // 仅当真正从手牌选牌态退出时才解锁并恢复前景槽位，避免普通模式切换误弹前景栈
+        // 仅当手牌选牌任务真正完成退出时才延迟一帧恢复前景槽位，避免在 AfterCardsSelected 内部同步重入拆手牌
         if (_wasInHandSelection)
         {
             _wasInHandSelection = false;
-            SwitchGuard.NotifyFlowBlock(SwitchGuard.CardSelectOpen, false);
-            SwitchGuard.ReevaluatePending();
-            ControlAuthority.PopForeground(ForegroundSource.HandSelection);
+            HandSelectionBridge.Reset();
+            Callable.From(() =>
+            {
+                if (!SoloSession.IsActive)
+                {
+                    return;
+                }
+
+                SwitchGuard.NotifyFlowBlock(SwitchGuard.CardSelectOpen, false);
+                SwitchGuard.ReevaluatePending();
+                ControlAuthority.PopForeground(ForegroundSource.HandSelection);
+            }).CallDeferred();
         }
     }
 
     public bool TryRebind(ulong targetNetId)
     {
-        if (_combatUi == null || !GodotObject.IsInstanceValid(_combatUi) || StateRef == null)
+        if (_combatUi == null || !GodotObject.IsInstanceValid(_combatUi) || !_combatUi.IsInsideTree() || StateRef == null)
+        {
+            return false;
+        }
+
+        if (!CombatManager.Instance.IsInProgress && !CombatManager.Instance.IsStarting)
         {
             return false;
         }
@@ -712,10 +751,11 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
         }
 
         // Sync CombatManager.PlayerActionsDisabled to the newly active slot (not the previous slot).
-        if (PlayerActionsDisabledSetter != null)
+        bool suspendedOtherSelection = HandSelectionBridge.OwnerNetId != 0UL && HandSelectionBridge.OwnerNetId != player.NetId;
+        if (PlayerActionsDisabledSetAction != null)
         {
-            bool shouldDisableActions = isReady || allReady || !player.Creature.IsAlive;
-            PlayerActionsDisabledSetter.Invoke(CombatManager.Instance, new object[] { shouldDisableActions });
+            bool shouldDisableActions = isReady || allReady || !player.Creature.IsAlive || suspendedOtherSelection;
+            PlayerActionsDisabledSetAction(CombatManager.Instance, shouldDisableActions);
         }
 
         MegaLabel? label = EndTurnLabelRef?.Invoke(btn);
@@ -735,7 +775,7 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
 
         if (EndTurnSetStateMethod != null)
         {
-            bool canInteract = !allReady && player.Creature.IsAlive && (!isReady || CombatManager.Instance.CanUnEndTurn(player));
+            bool canInteract = !allReady && !suspendedOtherSelection && player.Creature.IsAlive && (!isReady || CombatManager.Instance.CanUnEndTurn(player));
             object? stateValue = canInteract ? EndTurnEnabledBoxed : EndTurnDisabledBoxed;
             if (stateValue != null)
             {
@@ -743,7 +783,7 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
             }
         }
 
-        EndTurnPulseMethod?.Invoke(btn, null);
+        EndTurnPulseAction?.Invoke(btn);
     }
 
     private void RebuildHandForPlayer(NPlayerHand? hand, Player player)
@@ -753,16 +793,19 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
             return;
         }
 
+        HandSelectionBridge.PrepareBeforeRebuild(hand);
+
         // 先回收旧手牌的 NCard 到缓存池（修复 holder.Clear() 导致的孤儿节点泄漏，并避免切人重建卡顿）
-        List<Node> existing = new();
-        foreach (Node child in hand.CardHolderContainer.GetChildren())
+        _existingHandChildren.Clear();
+        int childCount = hand.CardHolderContainer.GetChildCount();
+        for (int i = 0; i < childCount; i++)
         {
-            existing.Add(child);
+            _existingHandChildren.Add(hand.CardHolderContainer.GetChild(i));
         }
 
-        for (int i = 0; i < existing.Count; i++)
+        for (int i = 0; i < _existingHandChildren.Count; i++)
         {
-            Node node = existing[i];
+            Node node = _existingHandChildren[i];
             if (node is NHandCardHolder holder)
             {
                 NCard? cardNode = holder.CardNode;
@@ -784,6 +827,7 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
             hand.CardHolderContainer.RemoveChild(node);
             node.QueueFree();
         }
+        _existingHandChildren.Clear();
 
         PlayerCombatState? pcs = player.PlayerCombatState;
         if (pcs == null)
@@ -793,6 +837,11 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
 
         foreach (CardModel cardModel in pcs.Hand.Cards)
         {
+            if (HandSelectionBridge.IsCardHeldInSelection(hand, player.NetId, cardModel))
+            {
+                continue;
+            }
+
             NCard? cardNode = null;
             if (_handCardCache.Remove(cardModel, out NCard? cached) && GodotObject.IsInstanceValid(cached))
             {
@@ -812,6 +861,8 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
                 cardNode.UpdateVisuals(PileType.Hand, CardPreviewMode.Normal);
             }
         }
+
+        HandSelectionBridge.ApplyAfterRebuild(hand, player.NetId);
     }
 }
 
@@ -829,6 +880,7 @@ internal static class GameSessionBridge
 
     private static bool _registered;
     private static bool _combatEventsBound;
+    private static bool _runEventsBound;
 
     public static void EnsureRegistered()
     {
@@ -845,6 +897,12 @@ internal static class GameSessionBridge
         SynchronizerRegistry.Register(EventRoomAdapter);
         SynchronizerRegistry.Register(RestSiteRoomAdapter);
         SynchronizerRegistry.Register(MerchantInventoryAdapter);
+
+        // 全局实时探测覆盖层弹窗，防止工具箱等选牌弹窗超过 4 秒后被超时兜底误清除
+        SwitchGuard.RegisterLiveProbe(SwitchGuard.OverlayModal, () =>
+            Patches.UI.OverlaySwitchPolicy.IsBlockingOverlay(MegaCrit.Sts2.Core.Nodes.Screens.Overlays.NOverlayStack.Instance));
+        SwitchGuard.RegisterLiveProbe(SwitchGuard.OverlayHardModal, () =>
+            Patches.UI.OverlaySwitchPolicy.IsHardBlockingOverlay(MegaCrit.Sts2.Core.Nodes.Screens.Overlays.NOverlayStack.Instance));
     }
 
     public static void OnTopBarInitialized(NTopBar topBar, IRunState runState)
@@ -866,7 +924,51 @@ internal static class GameSessionBridge
         TopBarAdapter.Bind(topBar, runState);
         SequenceProgressBar.Attach(topBar);
         GlobalQuickSlBar.Attach(topBar);
+        ConfigureLocalLoopbackPerformance();
         ControlAuthority.InitializeToFirstSlot();
+    }
+
+    /// <summary>
+    /// 单机回环模式下所有玩家共享同一内存 RunState，关闭原版跨网同步器、每动作 128KB 校验和序列化与双倍存档回放快照，
+    /// 彻底消除进房黑屏期间的卡组销毁重建与 Full GC 卡顿峰值。
+    /// </summary>
+    private static void ConfigureLocalLoopbackPerformance()
+    {
+        RunManager? rm = RunManager.Instance;
+        if (rm == null)
+        {
+            return;
+        }
+
+        if (rm.CombatStateSynchronizer != null) rm.CombatStateSynchronizer.IsDisabled = true;
+        if (rm.ChecksumTracker != null) rm.ChecksumTracker.IsEnabled = false;
+        if (rm.CombatReplayWriter != null) rm.CombatReplayWriter.IsEnabled = false;
+
+        if (!_runEventsBound)
+        {
+            _runEventsBound = true;
+            rm.RoomExited += OnRoomExited;
+        }
+    }
+
+    private static void OnRoomExited()
+    {
+        if (!SoloSession.IsActive)
+        {
+            return;
+        }
+
+        // 旧房间退出后立即解绑所有房间级 UI 适配器，避免新房间黑屏初始化切换槽位时误重绑已退出的旧房间节点
+        EventRoomAdapter.Clear();
+        RestSiteRoomAdapter.Clear();
+        MerchantInventoryAdapter.Clear();
+        if (!CombatManager.Instance.IsInProgress && !CombatManager.Instance.IsStarting)
+        {
+            CombatUiAdapter.Clear();
+        }
+
+        SequenceCoordinator.Abort("room-exited");
+        ControlAuthority.SwitchToFirstAliveSlot(SwitchReason.Restore);
     }
 
     public static void OnCombatUiActivated(NCombatUi combatUi, CombatState state)
@@ -932,6 +1034,15 @@ internal static class GameSessionBridge
             CombatManager.Instance.CombatEnded -= OnCombatEnded;
         }
 
+        if (_runEventsBound)
+        {
+            _runEventsBound = false;
+            if (RunManager.Instance != null)
+            {
+                RunManager.Instance.RoomExited -= OnRoomExited;
+            }
+        }
+
         TurnFlowController.Reset();
         SequenceCoordinator.Abort("run-cleanup");
         RewardDedupeGuard.Clear();
@@ -947,7 +1058,9 @@ internal static class GameSessionBridge
 
     private static void OnTurnStarted(CombatState _)
     {
-        if (!SoloSession.IsActive || CombatManager.Instance.IsEnemyTurnStarted)
+        // CMB-08 (Hook.BeforeSideTurnStart) 已在抽牌前切回首位行动角色；
+        // TurnStarted 在回合初遗物/注能触发选牌之后才发射，此处不再二次强制切回 P1，避免抢夺选牌角色视角。
+        if (!SoloSession.IsActive || CombatManager.Instance.IsEnemyTurnStarted || ControlAuthority.CurrentSlot != null)
         {
             return;
         }

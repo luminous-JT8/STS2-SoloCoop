@@ -171,7 +171,12 @@ internal sealed class EventRoomRebindAdapter : IRebindAdapter
 
     public bool TryRebind(ulong targetNetId)
     {
-        if (_eventRoom == null || !GodotObject.IsInstanceValid(_eventRoom) || EventFieldRef == null)
+        if (_eventRoom == null || !GodotObject.IsInstanceValid(_eventRoom) || !_eventRoom.IsInsideTree() || EventFieldRef == null)
+        {
+            return false;
+        }
+
+        if (RunManager.Instance?.DebugOnlyGetState()?.CurrentRoom is not MegaCrit.Sts2.Core.Rooms.EventRoom)
         {
             return false;
         }
@@ -288,7 +293,12 @@ internal sealed class RestSiteRoomRebindAdapter : IRebindAdapter
 
     public bool TryRebind(ulong targetNetId)
     {
-        if (_restSiteRoom == null || !GodotObject.IsInstanceValid(_restSiteRoom) || UpdateRestSiteOptionsMethod == null)
+        if (_restSiteRoom == null || !GodotObject.IsInstanceValid(_restSiteRoom) || !_restSiteRoom.IsInsideTree() || UpdateRestSiteOptionsMethod == null)
+        {
+            return false;
+        }
+
+        if (RunManager.Instance?.DebugOnlyGetState()?.CurrentRoom is not MegaCrit.Sts2.Core.Rooms.RestSiteRoom)
         {
             return false;
         }
@@ -453,13 +463,18 @@ internal sealed class MerchantInventoryRebindAdapter : IRebindAdapter
 
     public bool TryRebind(ulong targetNetId)
     {
-        if (_merchantInventory == null || !GodotObject.IsInstanceValid(_merchantInventory) || InventorySetter == null)
+        if (_merchantInventory == null || !GodotObject.IsInstanceValid(_merchantInventory) || !_merchantInventory.IsInsideTree() || InventorySetter == null)
         {
             return false;
         }
 
         RunManager? rm = RunManager.Instance;
-        Player? player = rm?.DebugOnlyGetState()?.GetPlayer(targetNetId);
+        if (rm?.DebugOnlyGetState()?.CurrentRoom is not MegaCrit.Sts2.Core.Rooms.MerchantRoom)
+        {
+            return false;
+        }
+
+        Player? player = rm.DebugOnlyGetState()?.GetPlayer(targetNetId);
         if (player == null || rm?.MerchantSynchronizer == null)
         {
             return false;

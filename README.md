@@ -61,7 +61,7 @@
 在 Steam 创意工坊搜索并订阅 **SoloCoop**，启动游戏后在 Mod 管理器中启用即可。
 
 ### 方式二：GitHub Releases 手动安装
-1. 前往 [Releases 页面](https://github.com/luminous-JT8/STS2-SoloCoop/releases) 下载最新 `SoloCoop-v1.1.1-sts2-v0.115.0.zip`；
+1. 前往 [Releases 页面](https://github.com/luminous-JT8/STS2-SoloCoop/releases) 下载最新 `SoloCoop-v1.1.2-sts2-v0.115.0.zip`；
 2. 解压至 `<Slay the Spire 2 安装目录>\mods\SoloCoop\`，确保目录内包含 `SoloCoop.dll` 与 `mod_manifest.json`；
 3. 启动游戏并在 Mod 管理器中启用。
 

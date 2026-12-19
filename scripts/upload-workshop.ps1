@@ -3,7 +3,7 @@
     [string]$SteamUsername,
     [string]$SteamCmdPath = "steamcmd",
     [string]$PublishedFileId = "3851946553",
-    [string]$ChangeNote = "v1.1.1：修复战后领奖界面执行快速 SL 或保存重进时黑屏卡住的问题；修复 v0.115.0 下离开商店前往下一房间时黑屏卡住的问题；加固篝火与先古事件存读档流程；优化创意工坊说明排版与描述"
+    [string]$ChangeNote = "v1.1.2：支持回合初触发选牌效果（烘焙手套、赌徒筹码、工具箱、放电异虾注能选牌卡等）期间自由切换视角并无损恢复；串行化多角色并发选牌；修复选遗物残留锁与共享事件回切阵亡视角；关闭单机回环下冗余校验/回放并优化切人热路径反射开销，显著改善进房黑屏与卡顿"
 )
 
 $ErrorActionPreference = "Stop"
