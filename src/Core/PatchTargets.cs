@@ -190,6 +190,15 @@ internal static class PatchTargets
                 PatchMilestone.M1,
                 "v0.114.0"),
             new PatchTarget(
+                "CMB-02C",
+                "MegaCrit.Sts2.Core.Combat.CombatManager",
+                "TryUndoReadyToEndTurn",
+                new[] { "MegaCrit.Sts2.Core.Entities.Players.Player" },
+                PatchKind.Postfix,
+                PatchSeverity.Major,
+                PatchMilestone.M1,
+                "v0.115.0"),
+            new PatchTarget(
                 "CMB-05",
                 "MegaCrit.Sts2.Core.Nodes.Combat.NPlayerHand",
                 "StartCardPlay",

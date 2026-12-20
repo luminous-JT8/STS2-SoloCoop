@@ -481,6 +481,9 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
 
     private static readonly object? EndTurnEnabledBoxed = CreateEndTurnStateBoxed(0);
     private static readonly object? EndTurnDisabledBoxed = CreateEndTurnStateBoxed(1);
+    private static readonly object?[] EndTurnEnabledArgs = EndTurnEnabledBoxed != null ? new[] { EndTurnEnabledBoxed } : Array.Empty<object?>();
+    private static readonly object?[] EndTurnDisabledArgs = EndTurnDisabledBoxed != null ? new[] { EndTurnDisabledBoxed } : Array.Empty<object?>();
+    private static string? _lastEndTurnLabelText;
 
     private static object? CreateEndTurnStateBoxed(int rawValue)
     {
@@ -519,6 +522,7 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
         _energyCounters.Clear();
         _lastBoundNetId = 0UL;
         _wasInHandSelection = false;
+        _lastEndTurnLabelText = null;
         _combatUi = combatUi;
         _boundHand = combatUi.Hand;
         if (_boundHand != null && GodotObject.IsInstanceValid(_boundHand))
@@ -555,6 +559,7 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
         _energyCounters.Clear();
         _lastBoundNetId = 0UL;
         _wasInHandSelection = false;
+        _lastEndTurnLabelText = null;
         _combatUi = null;
         SwitchGuard.UnregisterLiveProbe(SwitchGuard.CardDrag);
         SwitchGuard.UnregisterLiveProbe(SwitchGuard.CardSelectOpen);
@@ -571,6 +576,28 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
         }
 
         _handCardCache.Clear();
+    }
+
+    /// <summary>
+    /// 在回合初后台槽位抽牌时直接缓存原版已实例化的 NCard，避免先 QueueFree 销毁、
+    /// 切到队友时再重新 NCard.Create 导致的双倍 PackedScene 实例化卡顿。
+    /// </summary>
+    public bool TryCacheBackgroundHandCard(NCard card)
+    {
+        if (_combatUi == null || !GodotObject.IsInstanceValid(_combatUi) || card == null || !GodotObject.IsInstanceValid(card))
+        {
+            return false;
+        }
+
+        CardModel? model = card.Model;
+        if (model == null || _handCardCache.ContainsKey(model))
+        {
+            return false;
+        }
+
+        card.GetParent()?.RemoveChild(card);
+        _handCardCache[model] = card;
+        return true;
     }
 
     private void UnbindHand()
@@ -761,25 +788,33 @@ internal sealed class CombatUiRebindAdapter : IRebindAdapter
         MegaLabel? label = EndTurnLabelRef?.Invoke(btn);
         if (label != null && GodotObject.IsInstanceValid(label))
         {
+            string nextLabelText;
             if (isReady)
             {
-                label.SetTextAutoSize(new LocString("gameplay_ui", "UNDO_END_TURN_BUTTON").GetFormattedText());
+                nextLabelText = new LocString("gameplay_ui", "UNDO_END_TURN_BUTTON").GetFormattedText();
             }
             else
             {
                 LocString endTurnLoc = new("gameplay_ui", "END_TURN_BUTTON");
                 endTurnLoc.Add("turnNumber", player.PlayerCombatState?.TurnNumber ?? 1);
-                label.SetTextAutoSize(endTurnLoc.GetFormattedText());
+                nextLabelText = endTurnLoc.GetFormattedText();
+            }
+
+            // 仅在文案实际变化时触发 SetTextAutoSize，避免切人时无谓的 TextServer 字体重排
+            if (!string.Equals(_lastEndTurnLabelText, nextLabelText, StringComparison.Ordinal))
+            {
+                _lastEndTurnLabelText = nextLabelText;
+                label.SetTextAutoSize(nextLabelText);
             }
         }
 
         if (EndTurnSetStateMethod != null)
         {
             bool canInteract = !allReady && !suspendedOtherSelection && player.Creature.IsAlive && (!isReady || CombatManager.Instance.CanUnEndTurn(player));
-            object? stateValue = canInteract ? EndTurnEnabledBoxed : EndTurnDisabledBoxed;
-            if (stateValue != null)
+            object?[] stateArgs = canInteract ? EndTurnEnabledArgs : EndTurnDisabledArgs;
+            if (stateArgs.Length == 1)
             {
-                EndTurnSetStateMethod.Invoke(btn, new[] { stateValue });
+                EndTurnSetStateMethod.Invoke(btn, stateArgs);
             }
         }
 
@@ -932,7 +967,7 @@ internal static class GameSessionBridge
     /// 单机回环模式下所有玩家共享同一内存 RunState，关闭原版跨网同步器、每动作 128KB 校验和序列化与双倍存档回放快照，
     /// 彻底消除进房黑屏期间的卡组销毁重建与 Full GC 卡顿峰值。
     /// </summary>
-    private static void ConfigureLocalLoopbackPerformance()
+    internal static void ConfigureLocalLoopbackPerformance()
     {
         RunManager? rm = RunManager.Instance;
         if (rm == null)

@@ -3,7 +3,7 @@
     [string]$SteamUsername,
     [string]$SteamCmdPath = "steamcmd",
     [string]$PublishedFileId = "3851946553",
-    [string]$ChangeNote = "v1.1.2：支持回合初触发选牌效果（烘焙手套、赌徒筹码、工具箱、放电异虾注能选牌卡等）期间自由切换视角并无损恢复；串行化多角色并发选牌；修复选遗物残留锁与共享事件回切阵亡视角；关闭单机回环下冗余校验/回放并优化切人热路径反射开销，显著改善进房黑屏与卡顿"
+    [string]$ChangeNote = "v1.1.3：修复撤销结束回合（Undo End Turn）未同步导致漏切回待行动角色的逻辑漏洞；新增后台抽牌 NCard 零销毁复用池大幅降低回合初切人卡顿；优化快速 SL 早期同步器关闭与黑屏时长；更新忠于原版《杀戮尖塔 2》手绘漫画画风的全新 Mod 封面"
 )
 
 $ErrorActionPreference = "Stop"

@@ -94,7 +94,7 @@ internal static class QuickSaveLoadController
             SoloLog.Event("quick-sl", $"startTime={savedRun.StartTime} slots={slots.Count} mode={mode}");
             ShowToast("SoloCoop: 快速读档中...");
 
-            await NGame.Instance.Transition.FadeOut(0.25f);
+            await NGame.Instance.Transition.FadeOut(0.15f);
 
             // Clear any pending switch guards and reward serialization gates before tearing down the current run.
             SwitchGuard.ClearAll();
@@ -123,12 +123,14 @@ internal static class QuickSaveLoadController
 
             RunState runState = RunState.FromSerializable(savedRun);
             await RunManager.Instance.SetUpSavedMultiplayer(runState, lobby);
+            // 在 LoadRun 进入房间前即关闭冗余跨网同步/校验/回放，避免读档进房早期产生额外大包序列化与 GC 停顿
+            GameSessionBridge.ConfigureLocalLoopbackPerformance();
             await NGame.Instance.LoadRun(runState, savedRun.PreFinishedRoom);
 
             lobby.CleanUp(disconnectSession: false);
             lobby = null;
 
-            await NGame.Instance.Transition.FadeIn(0.25f);
+            await NGame.Instance.Transition.FadeIn(0.15f);
             ShowToast("SoloCoop: 快速读档完成");
         }
         catch (Exception ex)

@@ -29,7 +29,12 @@ internal static class NPlayerHand_Add_Patch
 
         if (card?.Model?.Owner != null && !LocalContext.IsMe(card.Model.Owner))
         {
-            card.QueueFree();
+            // 优先将后台槽位新抽到的 NCard 收入手牌复用池，切到该队友时零重建卡顿；无法缓存时再释放
+            if (!GameSessionBridge.CombatUiAdapter.TryCacheBackgroundHandCard(card))
+            {
+                card.QueueFree();
+            }
+
             __result = null;
             return false;
         }

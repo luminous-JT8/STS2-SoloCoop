@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.1.3 (2026-12-20) — 撤销结束回合同步、后台抽牌复用池与原版画风封面
+
+### Bug 修复（对齐原版多人模式）
+- **修复多人模式下「撤销结束回合（Undo End Turn）」未同步到 `TurnFlowController` 的逻辑漏洞（`CMB-02C`）**：
+  - 挂钩 `CombatManager.TryUndoReadyToEndTurn(Player)`，角色撤销结束回合后同步移除已结束标记，确保队友随后结束回合时能正确自动切回该待行动槽位。
+
+### 性能优化（进一步降低切人与 SL 卡顿/黑屏）
+- **实现后台槽位抽牌 `NCard` 零销毁复用池**：
+  - `NPlayerHand.Add` 拦截后台队友新抽到的卡牌时，不再直接 `QueueFree()` 销毁后切人再重建，而是直接收入 `CombatUiRebindAdapter` 手牌缓存池，大幅消除每回合首次切至队友时的批量 `NCard.Create` 卡顿。
+- **快速 SL 早期性能加固**：
+  - 在 `QuickSaveLoadController` 调用 `SetUpSavedMultiplayer` 后立即关闭单机回环下冗余的 `CombatStateSynchronizer`、`ChecksumTracker` 与 `CombatReplayWriter`，并将黑幕过渡缩短至 `0.15s`，显著降低读档进房早期卡顿与黑屏时长。
+- **消除结束回合按钮切人重排与参数数组分配**：
+  - 复用 `EndTurnSetStateMethod` 参数数组，并对 `label.SetTextAutoSize` 增加脏检查，消除切角色时无谓的 `TextServer` 字体重排。
+
+### 美术与发布
+- 更新忠于原版《杀戮尖塔 2》2D 手绘漫画风格的全新 Mod 封面图。
+
 ## v1.1.2 (2026-12-19) — 回合初选牌跨视角与全面性能优化
 
 ### Bug 修复

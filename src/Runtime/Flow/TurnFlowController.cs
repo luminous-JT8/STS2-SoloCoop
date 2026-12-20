@@ -75,6 +75,24 @@ internal static class TurnFlowController
         }
     }
 
+    /// <summary>
+    /// 当角色撤销结束回合（Undo End Turn）时同步移除已结束标记，
+    /// 确保其他角色随后结束回合时能够正确自动切回该待行动槽位。
+    /// </summary>
+    public static void OnPlayerUndidEndTurn(ulong netId)
+    {
+        if (!SoloSession.IsActive)
+        {
+            return;
+        }
+
+        SlotInfo? slot = SoloSession.Slots.ByNetId(netId);
+        if (slot != null && EndedSlots.Remove(slot.Index))
+        {
+            SoloLog.Event("turn-advance", $"phase=undo-end-turn slot={slot.Index}");
+        }
+    }
+
     public static void Reset()
     {
         EndedSlots.Clear();

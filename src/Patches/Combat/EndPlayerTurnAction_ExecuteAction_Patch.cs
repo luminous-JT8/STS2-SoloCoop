@@ -127,3 +127,28 @@ internal static class Hook_BeforeSideTurnStart_Patch
         TurnFlowController.OnPlayerTurnStarted(preferredSlot);
     }
 }
+
+/// <summary>
+/// 同步多人模式下「撤销结束回合（TryUndoReadyToEndTurn）」到 TurnFlowController（CMB-02C），
+/// 防止队友随后结束回合时漏切回已撤销结束回合的角色。
+/// </summary>
+[HarmonyPatch]
+internal static class CombatManager_TryUndoReadyToEndTurn_Patch
+{
+    private const string TargetKey = "CMB-02C";
+
+    private static MethodBase? TargetMethod() => PatchTargets.Resolve(TargetKey);
+
+    private static void Postfix(CombatManager __instance, Player player)
+    {
+        if (!SoloSession.IsActive || player == null)
+        {
+            return;
+        }
+
+        if (!__instance.IsPlayerReadyToEndTurn(player))
+        {
+            TurnFlowController.OnPlayerUndidEndTurn(player.NetId);
+        }
+    }
+}

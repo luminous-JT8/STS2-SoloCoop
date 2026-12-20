@@ -80,4 +80,49 @@ public sealed class TurnFlowControllerTests
             SoloLog.SetSink(null);
         }
     }
+
+    [Fact]
+    public void UndoEndTurn_ReopensSlotForAutoAdvance()
+    {
+        SoloLog.SetSink(_ => { });
+        try
+        {
+            FakeNet net = new();
+            FakeCtx ctx = new();
+            SynchronizerRegistry.Clear();
+
+            SoloSession.Begin(2, 100UL);
+            SoloSession.AttachNetService(net);
+            ulong p2 = SlotRegistry.CreatePseudoNetId(2);
+            SoloSession.AttachPlayers(new IPlayerView[]
+            {
+                new FakePlayer(100UL, "IRONCLAD", IsAlive: true),
+                new FakePlayer(p2, "SILENT", IsAlive: true),
+            });
+
+            ControlAuthority.SetContextAdapter(ctx);
+            ControlAuthority.InitializeToFirstSlot();
+            TurnFlowController.OnPlayerTurnStarted();
+
+            // P1 结束回合 -> 自动切 P2
+            TurnFlowController.OnPlayerEndedTurn(100UL);
+            Assert.True(TurnFlowController.HasEndedTurn(1));
+            Assert.Equal(2, ControlAuthority.CurrentSlot!.Index);
+
+            // P1 撤销结束回合后，P2 结束回合时应重新自动切回 P1
+            TurnFlowController.OnPlayerUndidEndTurn(100UL);
+            Assert.False(TurnFlowController.HasEndedTurn(1));
+
+            TurnFlowController.OnPlayerEndedTurn(p2);
+            Assert.True(TurnFlowController.HasEndedTurn(2));
+            Assert.Equal(1, ControlAuthority.CurrentSlot!.Index);
+        }
+        finally
+        {
+            TurnFlowController.Reset();
+            ControlAuthority.Reset();
+            SoloSession.End();
+            SoloLog.SetSink(null);
+        }
+    }
 }
